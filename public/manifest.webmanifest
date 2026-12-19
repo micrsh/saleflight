@@ -1,0 +1,31 @@
+{
+  "name": "Saleflight — Săn vé SGN ↔ BKK/DMK 2027",
+  "short_name": "Saleflight 2027",
+  "description": "Săn vé máy bay khứ hồi giá rẻ TP.HCM (SGN) ↔ Bangkok (BKK & DMK) năm 2027, ưu tiên 3N2Đ/4N3Đ và khung giờ đi sáng–trưa, về chiều–tối.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0b1120",
+  "theme_color": "#0284c7",
+  "lang": "vi",
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

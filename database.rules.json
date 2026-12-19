@@ -1,0 +1,27 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "saleflight": {
+      "meta": {
+        ".read": true
+      },
+      "deals": {
+        ".read": true
+      },
+      "oneWay": {
+        ".read": true
+      },
+      "history": {
+        ".read": true
+      },
+      "notifications": {
+        ".read": true
+      },
+      "private": {
+        ".read": false,
+        ".write": false
+      }
+    }
+  }
+}

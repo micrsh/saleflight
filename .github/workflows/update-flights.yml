@@ -1,0 +1,69 @@
+name: Update 2027 Flight Prices
+
+on:
+  schedule:
+    # Chạy 2 lần/ngày: 07:00 và 19:00 giờ Việt Nam (UTC+7)
+    - cron: '0 0,12 * * *'
+  workflow_dispatch:
+    inputs:
+      force_serpapi:
+        description: 'Bắt buộc chạy xác thực giá live SerpApi (nếu đã cài SERPAPI_KEY)'
+        required: false
+        default: 'false'
+        type: boolean
+      force_notify:
+        description: 'Bắt buộc gửi thông báo test qua Zalo Bot kể cả khi giá chưa phá đáy mới'
+        required: false
+        default: 'false'
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  fetch-and-commit:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Fetch SGN <-> BKK/DMK 2027 flights & send Zalo Bot alerts
+        env:
+          TRAVELPAYOUTS_TOKEN: ${{ secrets.TRAVELPAYOUTS_TOKEN }}
+          SERPAPI_KEY: ${{ secrets.SERPAPI_KEY }}
+          SERPAPI_MAX_VERIFY: ${{ vars.SERPAPI_MAX_VERIFY || '3' }}
+          SERPAPI_FORCE: ${{ inputs.force_serpapi || 'false' }}
+          ALERT_TARGET_PRICE_VND: ${{ vars.ALERT_TARGET_PRICE_VND || '2500000' }}
+          APP_URL: ${{ vars.APP_URL || '' }}
+          ZALO_BOT_TOKEN: ${{ secrets.ZALO_BOT_TOKEN }}
+          ZALO_CHAT_ID: ${{ secrets.ZALO_CHAT_ID }}
+          ZALO_BOT_API_BASE: ${{ vars.ZALO_BOT_API_BASE || 'https://bot-api.zaloplatforms.com' }}
+          NOTIFY_FORCE: ${{ inputs.force_notify || 'false' }}
+          FIREBASE_DATABASE_URL: ${{ vars.FIREBASE_DATABASE_URL || '' }}
+          FIREBASE_ROOT_PATH: ${{ vars.FIREBASE_ROOT_PATH || 'saleflight' }}
+          FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+        run: node scripts/fetch-flights.mjs
+
+      - name: Commit updated JSON fallback (only when Firebase RTDB is not configured)
+        if: ${{ vars.FIREBASE_DATABASE_URL == '' }}
+        run: |
+          git config user.name "saleflight-bot"
+          git config user.email "saleflight-bot@users.noreply.github.com"
+          git add public/data/flights.json public/data/history.json
+          if [ -f public/data/alert-state.json ]; then
+            git add public/data/alert-state.json
+          fi
+          if [ -f public/data/notifications.json ]; then
+            git add public/data/notifications.json
+          fi
+          if git diff --cached --quiet; then
+            echo "Không có thay đổi mới về dữ liệu giá."
+            exit 0
+          fi
+          git commit -m "chore(data): update SGN-BKK/DMK 2027 flight prices [$(date -u +'%Y-%m-%d %H:%M UTC')]"
+          git push

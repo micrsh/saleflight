@@ -1,0 +1,20 @@
+{
+  "name": "saleflight-sgn-bkk-2027",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "PWA săn vé máy bay khứ hồi giá rẻ SGN ↔ BKK/DMK năm 2027 (3N2Đ & 4N3Đ, đi sáng/trưa - về chiều/tối)",
+  "scripts": {
+    "dev": "node scripts/dev-server.mjs",
+    "fetch": "node scripts/fetch-flights.mjs",
+    "fetch:demo": "node scripts/fetch-flights.mjs --demo",
+    "notify:preview": "node scripts/notify.mjs --dry-run --test",
+    "notify:test": "node scripts/notify.mjs --test",
+    "notify:zalo-id": "node scripts/notify.mjs --get-chat-id",
+    "firebase:migrate": "node scripts/firebase-rtdb.mjs --migrate",
+    "build": "node -e \"console.log('Static PWA ready in public/')\""
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

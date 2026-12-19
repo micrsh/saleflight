@@ -1,0 +1,339 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>Saleflight — Săn vé SGN ↔ BKK/DMK 2027</title>
+    <meta
+      name="description"
+      content="PWA săn vé máy bay giá rẻ nhất TP.HCM (SGN) ↔ Bangkok (BKK & DMK) năm 2027 — so sánh vé khứ hồi, tự động ghép 2 vé 1 chiều và tự ghép combo."
+    />
+    <meta name="theme-color" content="#0284c7" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="Saleflight 2027" />
+
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
+    <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png" />
+    <link rel="stylesheet" href="./css/styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="container topbar-inner">
+        <div class="brand">
+          <div class="brand-icon" aria-hidden="true">✈</div>
+          <div>
+            <h1>Saleflight 2027</h1>
+            <p class="brand-sub">SGN ↔ BKK &amp; DMK · Khứ hồi &amp; Ghép 1 chiều</p>
+          </div>
+        </div>
+        <div class="topbar-actions">
+          <span id="offlineBadge" class="status-pill status-offline hidden">Offline</span>
+          <button
+            id="notifyNavBtn"
+            class="btn btn-sm btn-ghost btn-notify-nav"
+            type="button"
+            title="Xem thông báo săn vé"
+            aria-label="Xem thông báo"
+            aria-haspopup="dialog"
+            aria-controls="notificationModal"
+            aria-expanded="false"
+          >
+            <span aria-hidden="true">🔔</span>
+            <span class="notify-btn-label">Thông báo</span>
+            <span id="notifyUnreadBadge" class="unread-badge hidden">0</span>
+          </button>
+          <button id="installBtn" class="btn btn-sm btn-primary hidden" type="button">
+            + Cài App
+          </button>
+          <button id="refreshBtn" class="btn btn-sm btn-ghost" type="button" title="Tải lại dữ liệu mới nhất">
+            ↻ Làm mới
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main class="container main-content">
+      <!-- Demo / Update Notice -->
+      <section id="demoBanner" class="banner banner-warn hidden" role="status">
+        <div>
+          <strong>Chế độ xem thử (Dữ liệu mẫu):</strong>
+          Thêm <code>TRAVELPAYOUTS_TOKEN</code> vào GitHub Secrets (xem <code>readme.md</code>) để tự động quét giá thật năm 2027.
+        </div>
+      </section>
+
+      <div class="meta-bar">
+        <span id="lastUpdatedText">Đang tải dữ liệu...</span>
+        <span id="dataCoverageText" class="meta-muted"></span>
+      </div>
+
+      <!-- Ticket Mode Switcher -->
+      <section class="mode-bar" aria-label="Chọn chế độ săn vé">
+        <div class="pill-row" id="ticketModeFilters">
+          <button type="button" class="pill pill-mode active" data-mode="all">
+            Rẻ nhất (Khứ hồi + Ghép 1 chiều)
+          </button>
+          <button type="button" class="pill pill-mode" data-mode="mixed_oneway">
+            Ghép 2 vé 1 chiều
+          </button>
+          <button type="button" class="pill pill-mode" data-mode="roundtrip">
+            Khứ hồi cùng hãng
+          </button>
+          <button type="button" class="pill pill-mode" data-mode="oneway">
+            Vé 1 chiều (Tự ghép)
+          </button>
+        </div>
+      </section>
+
+      <!-- Hero Best Deal (Combo / Roundtrip mode) -->
+      <section id="heroSection" class="hero-card" aria-label="Vé rẻ nhất khớp tiêu chí">
+        <div class="skeleton-box">Đang tìm vé rẻ nhất năm 2027...</div>
+      </section>
+
+      <!-- Manual One-Way Combo Builder (Visible in One-Way mode) -->
+      <section id="oneWayBuilder" class="panel builder-panel hidden" aria-label="Tự ghép 2 vé 1 chiều">
+        <div class="panel-header">
+          <div>
+            <h2 class="section-title">🧩 Tự ghép 2 vé 1 chiều</h2>
+            <p class="section-sub">Chọn 1 chuyến đi + 1 chuyến về bất kỳ (khác hãng / khác sân bay đều được)</p>
+          </div>
+          <button id="clearBuilderBtn" type="button" class="btn-link hidden">Xóa lựa chọn</button>
+        </div>
+
+        <div class="builder-slots">
+          <div id="builderOutboundSlot" class="builder-slot"></div>
+          <div id="builderReturnSlot" class="builder-slot"></div>
+        </div>
+
+        <div id="builderSummary" class="builder-summary hidden"></div>
+      </section>
+
+      <!-- Target Price Hunter -->
+      <section id="targetPanel" class="panel target-panel" aria-label="Ngưỡng săn vé mục tiêu">
+        <div class="target-header">
+          <div>
+            <h2 class="section-title">Ngưỡng săn vé mục tiêu</h2>
+            <p class="section-sub" id="targetPriceSub">
+              Đánh dấu nổi bật các cặp vé khứ hồi rẻ hơn mức bạn mong muốn
+            </p>
+          </div>
+          <div class="target-value-wrap">
+            <strong id="targetPriceDisplay">2.500.000đ</strong>
+          </div>
+        </div>
+        <div class="target-controls">
+          <input
+            id="targetPriceRange"
+            type="range"
+            min="1500000"
+            max="5000000"
+            step="100000"
+            value="2500000"
+            aria-label="Điều chỉnh ngưỡng giá mục tiêu"
+          />
+          <div id="targetMatchSummary" class="target-match-text"></div>
+        </div>
+      </section>
+
+      <!-- 2027 Monthly Heatmap -->
+      <section id="monthSection" class="panel" aria-label="Lịch giá 12 tháng năm 2027">
+        <div class="panel-header">
+          <div>
+            <h2 class="section-title">Lịch giá năm 2027</h2>
+            <p class="section-sub" id="monthGridSub">Bấm vào tháng để lọc nhanh · Màu xanh là giá thấp nhất</p>
+          </div>
+          <button id="clearMonthBtn" class="btn-link hidden" type="button">Xem cả 12 tháng</button>
+        </div>
+        <div id="monthGrid" class="month-grid"></div>
+      </section>
+
+      <!-- Filters -->
+      <section id="filterPanel" class="panel filter-panel" aria-label="Bộ lọc chuyến bay">
+        <!-- Direction switch for One-Way mode -->
+        <div id="oneWayDirectionGroup" class="filter-group hidden">
+          <span class="filter-label">Chặng 1 chiều</span>
+          <div class="pill-row" id="oneWayDirectionFilters">
+            <button type="button" class="pill active" data-direction="outbound">
+              ✈ Chiều đi (SGN → BKK/DMK)
+            </button>
+            <button type="button" class="pill" data-direction="return">
+              ↩ Chiều về (BKK/DMK → SGN)
+            </button>
+          </div>
+          <label id="matchSelectedOutboundWrap" class="toggle-chip hidden" style="margin-top: 4px; width: fit-content;">
+            <input id="matchSelectedOutboundToggle" type="checkbox" checked />
+            <span id="matchSelectedOutboundText">Chỉ hiện ngày về khớp 3N2Đ / 4N3Đ</span>
+          </label>
+        </div>
+
+        <!-- Duration filter (Combo / Roundtrip modes) -->
+        <div id="durationGroup" class="filter-group">
+          <span class="filter-label">Độ dài chuyến đi</span>
+          <div class="pill-row" id="durationFilters">
+            <button type="button" class="pill active" data-duration="2-3">3N2Đ &amp; 4N3Đ</button>
+            <button type="button" class="pill" data-duration="2">Chỉ 3N2Đ</button>
+            <button type="button" class="pill" data-duration="3">Chỉ 4N3Đ</button>
+            <button type="button" class="pill" data-duration="all">Tất cả</button>
+          </div>
+        </div>
+
+        <div class="filter-group">
+          <span class="filter-label">Sân bay Bangkok</span>
+          <div class="pill-row" id="airportFilters">
+            <button type="button" class="pill active" data-airport="ALL">BKK + DMK</button>
+            <button type="button" class="pill" data-airport="DMK">DMK (Don Mueang)</button>
+            <button type="button" class="pill" data-airport="BKK">BKK (Suvarnabhumi)</button>
+          </div>
+        </div>
+
+        <div class="filter-toggles">
+          <label class="toggle-chip">
+            <input id="idealTimeToggle" type="checkbox" checked />
+            <span id="idealTimeLabel">Giờ đẹp (Đi 05–14h · Về 15–24h)</span>
+          </label>
+          <label class="toggle-chip">
+            <input id="directOnlyToggle" type="checkbox" checked />
+            <span>Chỉ bay thẳng</span>
+          </label>
+          <label id="underTargetWrap" class="toggle-chip">
+            <input id="underTargetToggle" type="checkbox" />
+            <span>Chỉ hiện ≤ ngưỡng săn</span>
+          </label>
+        </div>
+
+        <div class="filter-selects">
+          <label class="select-field">
+            <span>Hãng bay</span>
+            <select id="airlineSelect">
+              <option value="ALL">Tất cả hãng</option>
+            </select>
+          </label>
+          <label class="select-field">
+            <span>Sắp xếp</span>
+            <select id="sortSelect">
+              <option value="price">Giá rẻ nhất</option>
+              <option value="date">Ngày bay sớm nhất</option>
+            </select>
+          </label>
+        </div>
+      </section>
+
+      <!-- Deals / One-way List -->
+      <section id="dealsSection" class="deals-section" aria-label="Danh sách vé rẻ">
+        <div class="panel-header">
+          <h2 class="section-title" id="dealsHeading">Top deal phù hợp</h2>
+          <span id="dealsCountBadge" class="count-badge">0 deal</span>
+        </div>
+        <div id="dealsList" class="deals-list"></div>
+      </section>
+
+      <!-- Price Trend Mini Chart -->
+      <section id="historySection" class="panel hidden" aria-label="Biểu đồ xu hướng giá đáy">
+        <div class="panel-header">
+          <div>
+            <h2 class="section-title">Xu hướng giá đáy theo ngày quét</h2>
+            <p class="section-sub">Theo dõi giá khứ hồi giờ đẹp rẻ nhất qua từng lần cập nhật</p>
+          </div>
+        </div>
+        <div id="historyChart" class="history-chart"></div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <div class="container">
+        <p>
+          Giá hiển thị theo <strong>VND</strong> (1 người lớn, giờ địa phương UTC+7). Khi chọn <strong>Ghép 2 vé 1 chiều</strong>, bạn đặt riêng từng chặng trên hãng/OTA tương ứng để hưởng mức tổng rẻ nhất.
+        </p>
+      </div>
+    </footer>
+
+    <!-- Notification Popup Modal -->
+    <div
+      id="notificationModal"
+      class="notif-modal hidden"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="notificationModalTitle"
+    >
+      <div class="notif-modal-backdrop" data-close-notify-modal></div>
+      <div class="notif-modal-dialog">
+        <div class="notif-modal-header">
+          <div>
+            <h2 id="notificationModalTitle" class="section-title">🔔 Thông báo săn vé</h2>
+            <p class="section-sub">Cập nhật deal chạm ngưỡng &amp; lịch sử báo qua Zalo Bot</p>
+          </div>
+          <div class="notif-modal-header-actions">
+            <button id="markAllReadBtn" type="button" class="btn btn-sm btn-ghost">
+              ✓ Đã đọc hết
+            </button>
+            <button
+              id="closeNotifyModalBtn"
+              type="button"
+              class="btn btn-sm btn-ghost btn-icon-close"
+              aria-label="Đóng thông báo"
+              title="Đóng"
+            >
+              ✕
+            </button>
+          </div>
+        </div>
+
+        <div class="notif-modal-body">
+          <div id="zaloStatusBox" class="zalo-status-card status-pending"></div>
+
+          <div class="notify-settings-box">
+            <div class="target-header" style="margin-bottom: 6px;">
+              <div>
+                <h3 class="subsection-title">Ngưỡng cảnh báo trên ứng dụng</h3>
+                <p class="section-sub">Hiển thị các deal ≤ ngưỡng này trong hộp thư thông báo</p>
+              </div>
+              <div class="target-value-wrap">
+                <strong id="notifyTargetDisplay">2.500.000đ</strong>
+              </div>
+            </div>
+            <div class="target-controls">
+              <input
+                id="notifyTargetRange"
+                type="range"
+                min="1500000"
+                max="5000000"
+                step="100000"
+                value="2500000"
+                aria-label="Điều chỉnh ngưỡng thông báo trên ứng dụng"
+              />
+              <div id="notifyTargetMatch" class="target-match-text"></div>
+            </div>
+            <div class="notify-bar">
+              <div class="notify-actions">
+                <button id="enableNotifyBtn" type="button" class="btn btn-sm btn-ghost">
+                  🔔 Bật thông báo trình duyệt
+                </button>
+                <button id="testNotifyBtn" type="button" class="btn btn-sm btn-ghost hidden">
+                  Gửi thử trên PWA
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div class="notif-feed-wrap">
+            <div class="notif-feed-head">
+              <div class="pill-row notify-filter-row" id="notifyFilterPills">
+                <button type="button" class="pill active" data-notify-filter="all">Tất cả</button>
+                <button type="button" class="pill" data-notify-filter="unread">Chưa đọc</button>
+                <button type="button" class="pill" data-notify-filter="zalo">Zalo Bot</button>
+                <button type="button" class="pill" data-notify-filter="target">Đạt ngưỡng</button>
+              </div>
+              <span id="notifyCountBadge" class="count-badge">0</span>
+            </div>
+
+            <div id="notificationFeedList" class="notif-list"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="./js/app.js"></script>
+  </body>
+</html>
