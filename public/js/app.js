@@ -3,7 +3,6 @@ import { FIREBASE_DATABASE_URL, FIREBASE_ROOT_PATH } from './data-config.js';
 const DATA_URL = './data/flights.json';
 const HISTORY_URL = './data/history.json';
 const NOTIFICATIONS_URL = './data/notifications.json';
-const STORAGE_KEY_TARGET = 'saleflight_target_price_vnd';
 const STORAGE_KEY_NOTIFY_ENABLED = 'saleflight_browser_notify';
 const STORAGE_KEY_LAST_ALERTED = 'saleflight_last_alerted_best';
 const STORAGE_KEY_READ_NOTIFS = 'saleflight_read_notifications_v1';
@@ -14,6 +13,16 @@ const NORMALIZED_RTDB_ROOT =
   String(FIREBASE_ROOT_PATH || 'saleflight').trim().replace(/^\/+|\/+$/g, '') || 'saleflight';
 const USE_FIREBASE_RTDB = Boolean(NORMALIZED_RTDB_URL);
 
+// Đúng 4 lịch bay cuối tuần (JS UTC day-of-week: 0=CN, 1=T2, 2=T3, 4=T5, 5=T6)
+const WEEKEND_SCHEDULES = [
+  { id: 'fri-sun', label: 'T6 → CN', departDow: 5, returnDow: 0, nights: 2, priority: true },
+  { id: 'thu-sun', label: 'T5 → CN', departDow: 4, returnDow: 0, nights: 3, priority: false },
+  { id: 'fri-mon', label: 'T6 → T2', departDow: 5, returnDow: 1, nights: 3, priority: false },
+  { id: 'fri-tue', label: 'T6 → T3', departDow: 5, returnDow: 2, nights: 4, priority: false },
+];
+const ALLOWED_OUTBOUND_DAYS = [4, 5]; // Thứ 5, Thứ 6
+const ALLOWED_RETURN_DAYS = [0, 1, 2]; // Chủ Nhật, Thứ 2, Thứ 3
+
 function buildRtdbNodeUrl(nodePath, forceNetwork = false) {
   const cleanNode = String(nodePath || '').trim().replace(/^\/+|\/+$/g, '');
   const suffix = forceNetwork ? `?t=${Date.now()}` : '';
@@ -23,7 +32,6 @@ function buildRtdbNodeUrl(nodePath, forceNetwork = false) {
 // Chỉ cho phép bật nút "Gửi thử trên PWA" khi chạy ở môi trường local/dev
 const IS_LOCAL_DEV = ['localhost', '127.0.0.1', '::1', '[::1]'].includes(window.location.hostname);
 const DEV_FLAGS = {
-  // Đổi thành true (hoặc mở ?devNotifyTest=1 trên localhost) để bật nút gửi thử khi dev
   enableTestNotifyButton: false,
 };
 
@@ -71,21 +79,19 @@ const state = {
   oneWayLoading: false,
   ticketMode: 'all', // 'all' | 'mixed_oneway' | 'roundtrip' | 'oneway'
   isNotifyModalOpen: initialOpenNotifyModal,
-  notifyFilter: 'all', // 'all' | 'unread' | 'zalo' | 'target'
   readNotificationIds: loadReadNotificationIds(),
   oneWayDirection: 'outbound', // 'outbound' | 'return'
   matchSelectedOutbound: true,
   selectedOutboundId: null,
   selectedReturnId: null,
   selectedMonth: null,
-  duration: '2-3', // '2-3' | '2' | '3' | 'all'
+  weekendSchedule: 'weekend', // 'all' | 'weekend' | 'fri-sun' | 'thu-sun' | 'fri-mon' | 'fri-tue'
+  maxPriceVnd: 0, // 0 = Tất cả
   airport: 'ALL', // 'ALL' | 'DMK' | 'BKK'
   idealTimeOnly: true,
   directOnly: true,
-  underTargetOnly: false,
   airline: 'ALL',
   sort: 'price',
-  targetPriceVnd: Number(localStorage.getItem(STORAGE_KEY_TARGET)) || 2500000,
   browserNotifyEnabled: localStorage.getItem(STORAGE_KEY_NOTIFY_ENABLED) === '1',
   swRegistration: null,
   deferredPrompt: null,
@@ -96,7 +102,6 @@ const els = {
   notifyNavBtn: document.getElementById('notifyNavBtn'),
   notifyUnreadBadge: document.getElementById('notifyUnreadBadge'),
   installBtn: document.getElementById('installBtn'),
-  refreshBtn: document.getElementById('refreshBtn'),
   demoBanner: document.getElementById('demoBanner'),
   lastUpdatedText: document.getElementById('lastUpdatedText'),
   dataCoverageText: document.getElementById('dataCoverageText'),
@@ -104,12 +109,7 @@ const els = {
   notificationModal: document.getElementById('notificationModal'),
   closeNotifyModalBtn: document.getElementById('closeNotifyModalBtn'),
   markAllReadBtn: document.getElementById('markAllReadBtn'),
-  zaloStatusBox: document.getElementById('zaloStatusBox'),
-  notifyTargetDisplay: document.getElementById('notifyTargetDisplay'),
-  notifyTargetRange: document.getElementById('notifyTargetRange'),
-  notifyTargetMatch: document.getElementById('notifyTargetMatch'),
   notifyCountBadge: document.getElementById('notifyCountBadge'),
-  notifyFilterPills: document.getElementById('notifyFilterPills'),
   notificationFeedList: document.getElementById('notificationFeedList'),
   heroSection: document.getElementById('heroSection'),
   oneWayBuilder: document.getElementById('oneWayBuilder'),
@@ -117,11 +117,6 @@ const els = {
   builderOutboundSlot: document.getElementById('builderOutboundSlot'),
   builderReturnSlot: document.getElementById('builderReturnSlot'),
   builderSummary: document.getElementById('builderSummary'),
-  targetPanel: document.getElementById('targetPanel'),
-  targetPriceSub: document.getElementById('targetPriceSub'),
-  targetPriceDisplay: document.getElementById('targetPriceDisplay'),
-  targetPriceRange: document.getElementById('targetPriceRange'),
-  targetMatchSummary: document.getElementById('targetMatchSummary'),
   enableNotifyBtn: document.getElementById('enableNotifyBtn'),
   testNotifyBtn: document.getElementById('testNotifyBtn'),
   monthSection: document.getElementById('monthSection'),
@@ -134,14 +129,14 @@ const els = {
   matchSelectedOutboundWrap: document.getElementById('matchSelectedOutboundWrap'),
   matchSelectedOutboundToggle: document.getElementById('matchSelectedOutboundToggle'),
   matchSelectedOutboundText: document.getElementById('matchSelectedOutboundText'),
-  durationGroup: document.getElementById('durationGroup'),
-  durationFilters: document.getElementById('durationFilters'),
+  weekendScheduleGroup: document.getElementById('weekendScheduleGroup'),
+  weekendScheduleFilters: document.getElementById('weekendScheduleFilters'),
+  maxPriceGroup: document.getElementById('maxPriceGroup'),
+  maxPriceFilters: document.getElementById('maxPriceFilters'),
   airportFilters: document.getElementById('airportFilters'),
   idealTimeToggle: document.getElementById('idealTimeToggle'),
   idealTimeLabel: document.getElementById('idealTimeLabel'),
   directOnlyToggle: document.getElementById('directOnlyToggle'),
-  underTargetWrap: document.getElementById('underTargetWrap'),
-  underTargetToggle: document.getElementById('underTargetToggle'),
   airlineSelect: document.getElementById('airlineSelect'),
   sortSelect: document.getElementById('sortSelect'),
   dealsSection: document.getElementById('dealsSection'),
@@ -152,7 +147,6 @@ const els = {
   historyChart: document.getElementById('historyChart'),
 };
 
-// Khi deploy (không ở chế độ local/dev bật cờ), gỡ bỏ hẳn nút gửi thử khỏi DOM
 if (!TEST_NOTIFY_ENABLED && els.testNotifyBtn) {
   els.testNotifyBtn.remove();
   els.testNotifyBtn = null;
@@ -169,6 +163,14 @@ function formatShortVnd(amount) {
   return `${(amount / 1000000).toFixed(2).replace(/\.?0+$/, '')}tr`;
 }
 
+function getIsoWeekday(isoDate) {
+  if (!isoDate || typeof isoDate !== 'string') return null;
+  const parts = isoDate.split('-').map(Number);
+  if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return null;
+  const [y, m, d] = parts;
+  return new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+}
+
 function formatDateVi(isoDate) {
   if (!isoDate) return '';
   const [y, m, d] = isoDate.split('-').map(Number);
@@ -182,6 +184,33 @@ function calcNights(departDate, returnDate) {
   const [dy, dm, dd] = departDate.split('-').map(Number);
   const [ry, rm, rd] = returnDate.split('-').map(Number);
   return Math.round((Date.UTC(ry, rm - 1, rd) - Date.UTC(dy, dm - 1, dd)) / 86400000);
+}
+
+function matchWeekendSchedule(departDate, returnDate, nights) {
+  const depDow = getIsoWeekday(departDate);
+  const retDow = getIsoWeekday(returnDate);
+  if (depDow === null || retDow === null) return null;
+  const n = Number.isFinite(nights) ? nights : calcNights(departDate, returnDate);
+  return (
+    WEEKEND_SCHEDULES.find((s) => s.departDow === depDow && s.returnDow === retDow && s.nights === n) ||
+    null
+  );
+}
+
+function getDealWeekendSchedule(deal) {
+  if (!deal) return null;
+  if (deal.weekendScheduleId) {
+    const found = WEEKEND_SCHEDULES.find((s) => s.id === deal.weekendScheduleId);
+    if (found) return found;
+  }
+  return matchWeekendSchedule(deal.departDate, deal.returnDate, deal.nights);
+}
+
+function isAllowedOneWayDate(isoDate, direction) {
+  const dow = getIsoWeekday(isoDate);
+  if (dow === null) return false;
+  const allowed = direction === 'outbound' ? ALLOWED_OUTBOUND_DAYS : ALLOWED_RETURN_DAYS;
+  return allowed.includes(dow);
 }
 
 function formatDateTimeVi(isoTimestamp) {
@@ -214,15 +243,24 @@ function getOneWayLegById(direction, id) {
   return list.find((l) => l.id === id) || null;
 }
 
-function matchesDealFilters(deal, { ignoreMonth = false, ignoreUnderTarget = false } = {}) {
+function matchesDealFilters(deal, { ignoreMonth = false } = {}) {
   const dealType = deal.dealType || 'roundtrip';
   if (state.ticketMode === 'roundtrip' && dealType !== 'roundtrip') return false;
   if (state.ticketMode === 'mixed_oneway' && dealType !== 'mixed_oneway') return false;
 
   if (!ignoreMonth && state.selectedMonth && deal.month !== state.selectedMonth) return false;
-  if (state.duration === '2-3' && !deal.isPreferredDuration) return false;
-  if (state.duration === '2' && deal.nights !== 2) return false;
-  if (state.duration === '3' && deal.nights !== 3) return false;
+
+  const schedule = getDealWeekendSchedule(deal);
+  if (state.weekendSchedule === 'weekend' && !schedule) return false;
+  if (
+    state.weekendSchedule !== 'all' &&
+    state.weekendSchedule !== 'weekend' &&
+    schedule?.id !== state.weekendSchedule
+  ) {
+    return false;
+  }
+
+  if (state.maxPriceVnd > 0 && getEffectivePrice(deal) > state.maxPriceVnd) return false;
 
   if (state.airport !== 'ALL') {
     const retAirport = deal.returnAirport || deal.destinationAirport;
@@ -237,9 +275,6 @@ function matchesDealFilters(deal, { ignoreMonth = false, ignoreUnderTarget = fal
     if (!codes.includes(state.airline)) return false;
   }
 
-  if (!ignoreUnderTarget && state.underTargetOnly && getEffectivePrice(deal) > state.targetPriceVnd) {
-    return false;
-  }
   return true;
 }
 
@@ -247,11 +282,21 @@ function getFilteredDeals(options = {}) {
   const deals = state.snapshot?.deals || [];
   const filtered = deals.filter((d) => matchesDealFilters(d, options));
   return filtered.sort((a, b) => {
+    const priA = getDealWeekendSchedule(a)?.priority ? 1 : 0;
+    const priB = getDealWeekendSchedule(b)?.priority ? 1 : 0;
+
     if (state.sort === 'date') {
       const cmp = a.departDate.localeCompare(b.departDate);
       if (cmp !== 0) return cmp;
+      if (priA !== priB) return priB - priA;
+      return getEffectivePrice(a) - getEffectivePrice(b);
     }
-    return getEffectivePrice(a) - getEffectivePrice(b);
+
+    // Mặc định: ưu tiên T6 → CN lên đầu, sau đó mới sắp theo giá rẻ nhất
+    if (priA !== priB) return priB - priA;
+    const priceDiff = getEffectivePrice(a) - getEffectivePrice(b);
+    if (priceDiff !== 0) return priceDiff;
+    return a.departDate.localeCompare(b.departDate);
   });
 }
 
@@ -262,7 +307,6 @@ function matchesOneWayFilters(leg, { ignoreMonth = false } = {}) {
   if (state.directOnly && !leg.isDirect) return false;
   if (state.airline !== 'ALL' && leg.airlineCode !== state.airline) return false;
 
-  // Nếu đang xem chiều về và đã chọn 1 chuyến đi + bật khớp 3N2Đ/4N3Đ
   if (
     state.oneWayDirection === 'return' &&
     state.matchSelectedOutbound &&
@@ -271,7 +315,7 @@ function matchesOneWayFilters(leg, { ignoreMonth = false } = {}) {
     const selectedOut = getOneWayLegById('outbound', state.selectedOutboundId);
     if (selectedOut) {
       const nights = calcNights(selectedOut.date, leg.date);
-      if (nights !== 2 && nights !== 3) return false;
+      if (nights < 2 || nights > 4) return false;
     }
   }
 
@@ -296,8 +340,11 @@ function renderMeta() {
 
   els.demoBanner.classList.toggle('hidden', snap.mode !== 'demo');
   els.lastUpdatedText.textContent = `Cập nhật: ${formatDateTimeVi(snap.updatedAt)} (UTC+7)`;
-  const s = snap.summary || {};
-  els.dataCoverageText.textContent = `${s.availableMonths ?? 0}/12 tháng · ${s.roundtripDeals ?? 0} khứ hồi · ${s.mixedOneWayDeals ?? 0} ghép 1 chiều`;
+  const allDeals = snap.deals || [];
+  const rtCount = allDeals.filter((d) => (d.dealType || 'roundtrip') === 'roundtrip').length;
+  const mixCount = allDeals.filter((d) => d.dealType === 'mixed_oneway').length;
+  const monthsWithDeals = new Set(allDeals.map((d) => d.month)).size;
+  els.dataCoverageText.textContent = `${monthsWithDeals}/12 tháng · ${rtCount} khứ hồi · ${mixCount} ghép 1 chiều`;
 }
 
 function renderModeVisibility() {
@@ -305,10 +352,9 @@ function renderModeVisibility() {
 
   els.heroSection.classList.toggle('hidden', isOneWay);
   els.oneWayBuilder.classList.toggle('hidden', !isOneWay);
-  els.targetPanel.classList.toggle('hidden', isOneWay);
   els.oneWayDirectionGroup.classList.toggle('hidden', !isOneWay);
-  els.durationGroup.classList.toggle('hidden', isOneWay);
-  els.underTargetWrap.classList.toggle('hidden', isOneWay);
+  els.weekendScheduleGroup.classList.toggle('hidden', isOneWay);
+  els.maxPriceGroup.classList.toggle('hidden', isOneWay);
 
   if (isOneWay) {
     els.idealTimeLabel.textContent =
@@ -317,20 +363,23 @@ function renderModeVisibility() {
         : 'Giờ đẹp chiều về (15:00 – 23:59)';
     els.monthGridSub.textContent =
       state.oneWayDirection === 'outbound'
-        ? 'Giá vé 1 chiều SGN → BKK/DMK thấp nhất theo tháng'
-        : 'Giá vé 1 chiều BKK/DMK → SGN thấp nhất theo tháng';
+        ? 'Giá vé 1 chiều đi SGN → BKK/DMK thấp nhất theo tháng · Bấm tháng để xem toàn bộ'
+        : 'Giá vé 1 chiều về BKK/DMK → SGN thấp nhất theo tháng · Bấm tháng để xem toàn bộ';
 
     const selectedOut = getOneWayLegById('outbound', state.selectedOutboundId);
     const showMatchToggle = state.oneWayDirection === 'return' && Boolean(selectedOut);
     els.matchSelectedOutboundWrap.classList.toggle('hidden', !showMatchToggle);
     if (selectedOut) {
-      els.matchSelectedOutboundText.textContent = `Chỉ hiện chiều về khớp 3N2Đ / 4N3Đ (đi ${formatDateVi(
+      els.matchSelectedOutboundText.textContent = `Chỉ hiện chiều về 2–4 đêm (đi ${formatDateVi(
         selectedOut.date
       )})`;
     }
   } else {
     els.idealTimeLabel.textContent = 'Giờ đẹp (Đi 05–14h · Về 15–24h)';
-    els.monthGridSub.textContent = 'Bấm vào tháng để lọc nhanh · Màu xanh là giá thấp nhất';
+    els.monthGridSub.textContent =
+      state.maxPriceVnd > 0
+        ? `Đang lọc mức giá ≤ ${formatVnd(state.maxPriceVnd)} · Bấm vào tháng bất kỳ để xem toàn bộ vé tháng đó`
+        : 'Bấm vào tháng để xem toàn bộ vé tháng đó · Tháng sáng màu là khớp bộ lọc hiện tại';
   }
 }
 
@@ -342,7 +391,7 @@ function renderHero(filteredDeals) {
         <span class="hero-kicker">Chưa có deal khớp bộ lọc hiện tại</span>
       </div>
       <p style="margin: 6px 0 0; font-size: 14px; opacity: 0.92;">
-        Thử nới lỏng bộ lọc khung giờ, sân bay hoặc chọn tháng khác để xem thêm vé năm 2027.
+        Thử đổi mức giá tối đa, lịch cuối tuần, sân bay hoặc chọn tháng khác để xem thêm vé năm 2027.
       </p>
     `;
     return;
@@ -350,11 +399,18 @@ function renderHero(filteredDeals) {
 
   const price = getEffectivePrice(best);
   const isMixed = best.dealType === 'mixed_oneway';
+  const schedule = getDealWeekendSchedule(best);
+  const scheduleTag = schedule
+    ? schedule.priority
+      ? `★ Ưu tiên ${schedule.label}`
+      : schedule.label
+    : best.tripLabel;
+
   const badgeText = best.liveVerification
-    ? '✓ Đã xác thực Live Google'
+    ? `✓ Live Google · ${scheduleTag}`
     : isMixed
-      ? `🧩 Ghép 2 vé 1 chiều · ${best.tripLabel}`
-      : `${best.tripLabel} · ${best.destinationAirport}`;
+      ? `🧩 Ghép 1 chiều · ${scheduleTag}`
+      : `${scheduleTag} · ${best.destinationAirport}`;
 
   const outAirport = best.destinationAirport;
   const retAirport = best.returnAirport || best.destinationAirport;
@@ -388,7 +444,13 @@ function renderHero(filteredDeals) {
 
   els.heroSection.innerHTML = `
     <div class="hero-top">
-      <span class="hero-kicker">🏆 Vé rẻ nhất khớp bộ lọc</span>
+      <span class="hero-kicker">${
+        schedule?.priority
+          ? '🏆 Ưu tiên T6 → CN rẻ nhất'
+          : state.weekendSchedule === 'all'
+            ? '🏆 Vé rẻ nhất khớp bộ lọc'
+            : '🏆 Vé cuối tuần rẻ nhất khớp bộ lọc'
+      }</span>
       <span class="hero-badge">${escapeHtml(badgeText)}</span>
     </div>
     <div class="hero-price-row">
@@ -433,7 +495,7 @@ function renderOneWayBuilder() {
     els.builderOutboundSlot.classList.remove('filled');
     els.builderOutboundSlot.innerHTML = `
       <div class="builder-slot-head"><span>✈ Chiều đi (SGN → BKK/DMK)</span></div>
-      <div class="builder-slot-sub">Bấm <strong>Chọn chiều đi</strong> ở danh sách bên dưới.</div>
+      <div class="builder-slot-sub">Bấm <strong>Chọn làm chiều đi</strong> ở danh sách bên dưới.</div>
     `;
   }
 
@@ -454,7 +516,7 @@ function renderOneWayBuilder() {
       <div class="builder-slot-sub">
         ${
           out
-            ? `<button type="button" class="btn-link" id="jumpToMatchingReturnBtn" style="padding:0;">→ Xem ngay vé chiều về khớp 3N2Đ / 4N3Đ</button>`
+            ? `<button type="button" class="btn-link" id="jumpToMatchingReturnBtn" style="padding:0;">→ Xem ngay vé chiều về 2–4 đêm</button>`
             : 'Chuyển sang tab Chiều về để chọn chuyến về.'
         }
       </div>
@@ -465,6 +527,7 @@ function renderOneWayBuilder() {
     els.builderSummary.classList.remove('hidden');
     const nights = calcNights(out.date, ret.date);
     const total = out.priceVnd + ret.priceVnd;
+    const schedule = matchWeekendSchedule(out.date, ret.date, nights);
 
     if (nights < 1) {
       els.builderSummary.classList.add('invalid');
@@ -474,7 +537,7 @@ function renderOneWayBuilder() {
       `;
     } else {
       els.builderSummary.classList.remove('invalid');
-      const tripLabel = `${nights + 1}N${nights}Đ`;
+      const label = schedule ? schedule.label : `${nights + 1}N${nights}Đ`;
       const isIdeal = out.isPreferredTime && ret.isPreferredTime;
       const mixedAirportNote =
         out.bangkokAirport !== ret.bangkokAirport
@@ -486,7 +549,7 @@ function renderOneWayBuilder() {
           <div>
             <span class="builder-total-price">${formatVnd(total)}</span>
             <span style="font-size: 12px; color: var(--text-muted);">
-              (${tripLabel}${mixedAirportNote}${isIdeal ? ' · Giờ đẹp' : ''})
+              (${escapeHtml(label)}${mixedAirportNote}${isIdeal ? ' · Giờ đẹp' : ''})
             </span>
           </div>
           <span class="badge badge-mix">Tổng 2 vé 1 chiều</span>
@@ -506,68 +569,88 @@ function renderOneWayBuilder() {
   }
 }
 
-function renderTargetSummary(allFilteredIgnoringTarget) {
-  els.targetPriceDisplay.textContent = formatVnd(state.targetPriceVnd);
-  els.targetPriceRange.value = String(state.targetPriceVnd);
-
-  const hits = allFilteredIgnoringTarget.filter(
-    (d) => getEffectivePrice(d) <= state.targetPriceVnd
+function hasAnyActiveFilter() {
+  return (
+    state.weekendSchedule !== 'all' ||
+    state.maxPriceVnd > 0 ||
+    state.airport !== 'ALL' ||
+    state.idealTimeOnly ||
+    state.directOnly ||
+    state.airline !== 'ALL'
   );
-
-  if (hits.length > 0) {
-    const cheapest = getEffectivePrice(hits[0]);
-    els.targetMatchSummary.innerHTML = `🎯 Có <strong>${hits.length} deal</strong> đạt ngưỡng ≤ ${formatVnd(
-      state.targetPriceVnd
-    )} (thấp nhất <strong>${formatVnd(cheapest)}</strong>).`;
-  } else {
-    els.targetMatchSummary.textContent = `Chưa có deal nào ≤ ${formatVnd(
-      state.targetPriceVnd
-    )} theo bộ lọc hiện tại.`;
-  }
 }
 
 function renderMonthGrid() {
   const isOneWay = state.ticketMode === 'oneway';
-  const monthBest = new Map();
+  const monthMatched = new Map();
+  const monthAll = new Map();
 
   if (isOneWay) {
-    const legs = getFilteredOneWayLegs({ ignoreMonth: true });
-    for (const leg of legs) {
-      if (!leg.month.startsWith('2027-')) continue;
-      const prev = monthBest.get(leg.month);
+    const allLegs = state.snapshot?.oneWay?.[state.oneWayDirection] || [];
+    for (const leg of allLegs) {
+      if (!leg.month?.startsWith('2027-')) continue;
+      const prev = monthAll.get(leg.month);
       if (!prev || leg.priceVnd < prev.price) {
-        monthBest.set(leg.month, { price: leg.priceVnd, count: (prev?.count || 0) + 1 });
+        monthAll.set(leg.month, { price: leg.priceVnd, count: (prev?.count || 0) + 1 });
+      } else {
+        prev.count += 1;
+      }
+    }
+
+    const filteredLegs = getFilteredOneWayLegs({ ignoreMonth: true });
+    for (const leg of filteredLegs) {
+      if (!leg.month?.startsWith('2027-')) continue;
+      const prev = monthMatched.get(leg.month);
+      if (!prev || leg.priceVnd < prev.price) {
+        monthMatched.set(leg.month, { price: leg.priceVnd, count: (prev?.count || 0) + 1 });
       } else {
         prev.count += 1;
       }
     }
   } else {
-    const dealsIgnoringMonth = getFilteredDeals({ ignoreMonth: true, ignoreUnderTarget: true });
+    const modeDeals = (state.snapshot?.deals || []).filter((d) => {
+      const dealType = d.dealType || 'roundtrip';
+      if (state.ticketMode === 'roundtrip' && dealType !== 'roundtrip') return false;
+      if (state.ticketMode === 'mixed_oneway' && dealType !== 'mixed_oneway') return false;
+      return true;
+    });
+
+    for (const deal of modeDeals) {
+      const price = getEffectivePrice(deal);
+      const prev = monthAll.get(deal.month);
+      if (!prev || price < prev.price) {
+        monthAll.set(deal.month, { price, count: (prev?.count || 0) + 1 });
+      } else {
+        prev.count += 1;
+      }
+    }
+
+    const dealsIgnoringMonth = getFilteredDeals({ ignoreMonth: true });
     for (const deal of dealsIgnoringMonth) {
       const price = getEffectivePrice(deal);
-      const prev = monthBest.get(deal.month);
+      const prev = monthMatched.get(deal.month);
       if (!prev || price < prev.price) {
-        monthBest.set(deal.month, { price, count: (prev?.count || 0) + 1 });
+        monthMatched.set(deal.month, { price, count: (prev?.count || 0) + 1 });
       } else {
         prev.count += 1;
       }
     }
   }
 
-  const prices = Array.from(monthBest.values()).map((v) => v.price);
+  const prices = Array.from(monthMatched.values()).map((v) => v.price);
   const minPrice = prices.length ? Math.min(...prices) : 0;
   const maxPrice = prices.length ? Math.max(...prices) : 0;
 
-  els.clearMonthBtn.classList.toggle('hidden', !state.selectedMonth);
+  els.clearMonthBtn.classList.toggle('hidden', !state.selectedMonth && !hasAnyActiveFilter());
 
   const html = [];
   for (let m = 1; m <= 12; m++) {
     const monthKey = `2027-${String(m).padStart(2, '0')}`;
-    const rawMonthMeta = state.snapshot?.months?.find((item) => item.month === monthKey);
-    const matched = monthBest.get(monthKey);
+    const matched = monthMatched.get(monthKey);
+    const unfiltered = monthAll.get(monthKey);
     const isActive = state.selectedMonth === monthKey;
 
-    if (!rawMonthMeta?.available && !matched) {
+    if (!unfiltered && !matched) {
       html.push(`
         <button type="button" class="month-tile unavailable" disabled>
           <span class="month-name">Tháng ${m}</span>
@@ -578,20 +661,22 @@ function renderMonthGrid() {
       continue;
     }
 
-    if (!matched) {
+    if (!matched && unfiltered) {
+      const note = state.maxPriceVnd > 0 ? `${unfiltered.count} vé · ngoài giá` : `${unfiltered.count} vé · khác lọc`;
       html.push(`
-        <button type="button" class="month-tile ${isActive ? 'active' : ''}" data-month="${monthKey}">
+        <button type="button" class="month-tile tier-muted ${isActive ? 'active' : ''}" data-month="${monthKey}">
           <span class="month-name">Tháng ${m}</span>
-          <span class="month-price">—</span>
-          <span class="month-note">Khác bộ lọc</span>
+          <span class="month-price">${formatShortVnd(unfiltered.price)}</span>
+          <span class="month-note">${note}</span>
         </button>
       `);
       continue;
     }
 
     let tierClass = 'tier-mid';
-    const lowThreshold = isOneWay ? minPrice * 1.08 : Math.max(minPrice * 1.08, state.targetPriceVnd);
-    if (matched.price <= lowThreshold && matched.price <= minPrice * 1.15) {
+    if (!isOneWay && state.maxPriceVnd > 0) {
+      tierClass = 'tier-low';
+    } else if (matched.price <= minPrice * 1.12) {
       tierClass = 'tier-low';
     } else if (maxPrice > minPrice && matched.price >= maxPrice * 0.9) {
       tierClass = 'tier-high';
@@ -618,9 +703,12 @@ function renderDeals(deals) {
       ? 'Ghép 2 vé 1 chiều'
       : state.ticketMode === 'roundtrip'
         ? 'Khứ hồi cùng hãng'
-        : 'Top deal rẻ nhất';
+        : state.weekendSchedule === 'all'
+          ? 'Tất cả vé'
+          : 'Top deal cuối tuần';
+  const priceTag = state.maxPriceVnd > 0 ? ` · ≤ ${formatShortVnd(state.maxPriceVnd)}` : '';
 
-  els.dealsHeading.textContent = `${modeTitle} · ${monthLabel}`;
+  els.dealsHeading.textContent = `${modeTitle} · ${monthLabel}${priceTag}`;
   els.dealsCountBadge.textContent = `${deals.length} deal`;
 
   if (deals.length === 0) {
@@ -628,7 +716,7 @@ function renderDeals(deals) {
       <div class="empty-state">
         <p>Không tìm thấy cặp vé nào khớp bộ lọc hiện tại.</p>
         <button id="resetFiltersBtn" type="button" class="btn btn-sm btn-primary">
-          Đặt lại bộ lọc mặc định
+          Hiện tất cả vé${state.selectedMonth ? ` Tháng ${Number(state.selectedMonth.slice(5))}` : ''}
         </button>
       </div>
     `;
@@ -640,10 +728,17 @@ function renderDeals(deals) {
   els.dealsList.innerHTML = limited
     .map((deal) => {
       const price = getEffectivePrice(deal);
-      const isUnder = price <= state.targetPriceVnd;
+      const isUnderMax = state.maxPriceVnd > 0 && price <= state.maxPriceVnd;
       const isMixed = deal.dealType === 'mixed_oneway';
       const outAirport = deal.destinationAirport;
       const retAirport = deal.returnAirport || deal.destinationAirport;
+      const schedule = getDealWeekendSchedule(deal);
+
+      const scheduleBadge = schedule
+        ? schedule.priority
+          ? `<span class="badge badge-priority">★ ${escapeHtml(schedule.label)}</span>`
+          : `<span class="badge">${escapeHtml(schedule.label)}</span>`
+        : `<span class="badge">${escapeHtml(deal.tripLabel)}</span>`;
 
       const airportBadge = deal.isMixedAirport
         ? `<span class="badge badge-mix">${escapeHtml(outAirport)} / ${escapeHtml(retAirport)}</span>`
@@ -683,7 +778,7 @@ function renderDeals(deals) {
       }
 
       return `
-        <article class="deal-card ${isUnder ? 'under-target' : ''}">
+        <article class="deal-card ${isUnderMax ? 'under-target' : ''}">
           <div class="deal-head">
             <div class="deal-price-wrap">
               <span class="deal-price">${formatVnd(price)}</span>
@@ -692,15 +787,13 @@ function renderDeals(deals) {
                   ? `<span class="deal-live-note">✓ Giá live Google Flights (cache: ${formatVnd(deal.priceVnd)})</span>`
                   : isMixed && deal.outboundLeg && deal.returnLeg
                     ? `<span class="deal-live-note">🧩 Đi ${formatVnd(deal.outboundLeg.priceVnd)} + Về ${formatVnd(deal.returnLeg.priceVnd)}</span>`
-                    : isUnder
-                      ? `<span class="deal-live-note">🎯 Chạm ngưỡng săn vé</span>`
-                      : ''
+                    : ''
               }
             </div>
             <div class="deal-badges">
+              ${scheduleBadge}
               ${isMixed ? '<span class="badge badge-mix">Ghép 2 vé 1 chiều</span>' : ''}
               ${airportBadge}
-              <span class="badge">${escapeHtml(deal.tripLabel)}</span>
               ${deal.isIdealTime ? '<span class="badge badge-ideal">Giờ đẹp</span>' : ''}
               ${deal.isDirect ? '<span class="badge">Bay thẳng</span>' : `<span class="badge">${deal.transfers + deal.returnTransfers} dừng</span>`}
             </div>
@@ -796,11 +889,14 @@ function renderOneWayList(legs) {
     .map((leg) => {
       const isSelected = leg.id === selectedId;
       const airportClass = leg.bangkokAirport === 'DMK' ? 'badge-dmk' : 'badge-bkk';
-      const nightsHint =
+      const scheduleHint =
         state.oneWayDirection === 'return' && selectedOut
           ? (() => {
               const n = calcNights(selectedOut.date, leg.date);
-              return n > 0 ? `<span class="badge badge-mix">Ghép thành ${n + 1}N${n}Đ · ${formatVnd(selectedOut.priceVnd + leg.priceVnd)}</span>` : '';
+              if (n <= 0) return '';
+              const sch = matchWeekendSchedule(selectedOut.date, leg.date, n);
+              const label = sch ? sch.label : `${n + 1}N${n}Đ`;
+              return `<span class="badge badge-mix">Ghép ${escapeHtml(label)} · ${formatVnd(selectedOut.priceVnd + leg.priceVnd)}</span>`;
             })()
           : '';
 
@@ -815,7 +911,7 @@ function renderOneWayList(legs) {
               <span class="badge ${airportClass}">${escapeHtml(leg.bangkokAirport)}</span>
               ${leg.isPreferredTime ? '<span class="badge badge-ideal">Giờ đẹp</span>' : ''}
               ${leg.isDirect ? '<span class="badge">Bay thẳng</span>' : `<span class="badge">${leg.transfers} dừng</span>`}
-              ${nightsHint}
+              ${scheduleHint}
             </div>
           </div>
 
@@ -931,156 +1027,51 @@ function populateAirlines() {
   els.airlineSelect.value = state.airline;
 }
 
-function pickBestDealsForAlerts() {
-  const deals = state.snapshot?.deals || [];
-  if (deals.length === 0) return [];
-  const tiers = [
-    deals.filter((d) => d.isPreferredDuration && d.isIdealTime && d.isDirect),
-    deals.filter((d) => d.isPreferredDuration && d.isDirect),
-    deals.filter((d) => d.isPreferredDuration),
-    deals,
+function formatZaloFallbackText(item) {
+  const lines = [
+    `✈️ Saleflight 2027 — Vé rẻ cuối tuần`,
+    `🔥 ${item.title || item.reason || 'Thông báo săn vé'}`,
   ];
-  const chosen = tiers.find((list) => list.length > 0) || [];
-  return [...chosen].sort((a, b) => getEffectivePrice(a) - getEffectivePrice(b));
+
+  const deals = Array.isArray(item.deals) ? item.deals : [];
+  for (let idx = 0; idx < deals.length; idx++) {
+    const deal = deals[idx];
+    const outAirport = deal.destinationAirport || '';
+    const retAirport = deal.returnAirport || outAirport;
+    const depTime = deal.departTime ? ` · ${deal.departTime}` : '';
+    const retTime = deal.returnTime ? ` · ${deal.returnTime}` : '';
+
+    lines.push('');
+    lines.push(`#${idx + 1} · ${formatVnd(deal.priceVnd)} · ${deal.airlineName || 'Hãng bay'}`);
+    lines.push(`• Đi: ${formatDateVi(deal.departDate)}${depTime} (SGN → ${outAirport})`);
+    lines.push(`• Về: ${formatDateVi(deal.returnDate)}${retTime} (${retAirport} → SGN)`);
+  }
+
+  return lines.join('\n').trim();
 }
 
-function serializeDealForUiNotification(deal) {
-  const isMixed = deal.dealType === 'mixed_oneway';
-  return {
-    id: deal.id,
-    dealType: deal.dealType || 'roundtrip',
-    priceVnd: getEffectivePrice(deal),
-    tripLabel: deal.tripLabel,
-    airlineName: deal.airlineName,
-    departDate: deal.departDate,
-    departTime: deal.departTime || null,
-    returnDate: deal.returnDate,
-    returnTime: deal.returnTime || null,
-    destinationAirport: deal.destinationAirport,
-    returnAirport: deal.returnAirport || deal.destinationAirport,
-    outboundPriceVnd: isMixed && deal.outboundLeg ? deal.outboundLeg.priceVnd : null,
-    returnPriceVnd: isMixed && deal.returnLeg ? deal.returnLeg.priceVnd : null,
-    googleFlightsUrl: deal.liveVerification?.googleFlightsUrl || deal.links?.googleFlights || null,
-    outboundGoogleFlightsUrl: isMixed && deal.outboundLeg ? deal.outboundLeg.links?.googleFlights || null : null,
-    returnGoogleFlightsUrl: isMixed && deal.returnLeg ? deal.returnLeg.links?.googleFlights || null : null,
-  };
-}
+function getZaloSentNotifications() {
+  const serverItems = Array.isArray(state.notificationsFeed?.items)
+    ? state.notificationsFeed.items
+    : [];
 
-function buildUnifiedNotifications() {
-  const items = [];
-  const serverItems = Array.isArray(state.notificationsFeed?.items) ? state.notificationsFeed.items : [];
-
-  for (const item of serverItems) {
-    items.push({
+  return serverItems
+    .filter((item) => item && item.zaloStatus === 'sent')
+    .map((item) => ({
       id: item.id,
-      category: 'zalo',
       createdAt: item.createdAt,
-      title: item.title || item.reason || 'Thông báo săn vé',
-      bestPriceVnd: item.bestPriceVnd,
-      zaloStatus: item.zaloStatus || 'not_configured',
-      zaloError: item.zaloError || null,
-      deals: Array.isArray(item.deals) ? item.deals : [],
+      messageText: item.messageText || formatZaloFallbackText(item),
       unread: !state.readNotificationIds.has(item.id),
-    });
-  }
-
-  const candidates = pickBestDealsForAlerts();
-  const updatedAt = state.snapshot?.updatedAt || new Date().toISOString();
-
-  // 1) Cảnh báo các deal hiện tại đạt ngưỡng mục tiêu người dùng đặt trên PWA
-  const underTargetDeals = candidates
-    .filter((d) => getEffectivePrice(d) <= state.targetPriceVnd)
-    .slice(0, 8);
-
-  for (const deal of underTargetDeals) {
-    const price = getEffectivePrice(deal);
-    const id = `live_target_${deal.id}@${price}`;
-    items.push({
-      id,
-      category: 'target',
-      createdAt: updatedAt,
-      title: `Deal chạm ngưỡng săn vé ≤ ${formatVnd(state.targetPriceVnd)}`,
-      bestPriceVnd: price,
-      zaloStatus: null,
-      zaloError: null,
-      deals: [serializeDealForUiNotification(deal)],
-      unread: !state.readNotificationIds.has(id),
-    });
-  }
-
-  // 2) Mốc giá đáy hiện tại của snapshot (tránh lặp nếu bản ghi hệ thống đầu tiên đã trùng deal & giá)
-  if (candidates.length > 0) {
-    const best = candidates[0];
-    const bestPrice = getEffectivePrice(best);
-    const topServerDeal = serverItems[0]?.deals?.[0];
-    const alreadyInServerFeed =
-      topServerDeal && topServerDeal.id === best.id && topServerDeal.priceVnd === bestPrice;
-
-    if (!alreadyInServerFeed && underTargetDeals[0]?.id !== best.id) {
-      const id = `live_best_${best.id}@${bestPrice}`;
-      items.push({
-        id,
-        category: 'milestone',
-        createdAt: updatedAt,
-        title: `Giá đáy giờ đẹp hiện tại (${best.tripLabel})`,
-        bestPriceVnd: bestPrice,
-        zaloStatus: null,
-        zaloError: null,
-        deals: [serializeDealForUiNotification(best)],
-        unread: !state.readNotificationIds.has(id),
-      });
-    }
-  }
-
-  return items.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+    }))
+    .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
 }
 
-function renderNotificationBadges(unifiedItems) {
-  const unreadCount = unifiedItems.filter((item) => item.unread).length;
+function renderNotificationBadges(items) {
+  const unreadCount = items.filter((item) => item.unread).length;
   const label = unreadCount > 99 ? '99+' : String(unreadCount);
 
   els.notifyUnreadBadge.textContent = label;
   els.notifyUnreadBadge.classList.toggle('hidden', unreadCount === 0);
-}
-
-function renderZaloStatusCard() {
-  const feed = state.notificationsFeed;
-  const latestZaloItem = (feed?.items || [])[0];
-  const lastSentAt = feed?.lastZaloSentAt;
-  const serverTarget = feed?.targetPriceVnd || 2500000;
-
-  let statusClass = 'status-pending';
-  let statusBadge = '<span class="badge badge-zalo">🤖 Zalo Bot</span>';
-  let title = 'Kênh thông báo đẩy: Zalo Bot';
-  let desc = `Tự động gửi tin nhắn qua Zalo khi phát hiện vé phá đáy mới hoặc ≤ <strong>${formatVnd(serverTarget)}</strong>.`;
-
-  if (latestZaloItem?.zaloStatus === 'failed') {
-    statusClass = 'status-error';
-    statusBadge = '<span class="badge badge-error">⚠️ Tạm gián đoạn</span>';
-    title = 'Thông báo Zalo Bot tạm gián đoạn';
-    desc = 'Lần gửi tự động gần nhất chưa thành công. Bạn vẫn có thể theo dõi toàn bộ cảnh báo mới nhất ngay tại đây.';
-  } else if (lastSentAt || feed?.zaloConfigured) {
-    statusClass = 'status-active';
-    statusBadge = '<span class="badge badge-ideal">✓ Đang hoạt động</span>';
-    title = 'Đang tự động báo vé qua Zalo Bot';
-    const parts = [`Ngưỡng tự động: <strong>${formatVnd(serverTarget)}</strong>`];
-    if (feed?.lastNotifiedBestPriceVnd) {
-      parts.push(`Đáy đã báo: <strong>${formatVnd(feed.lastNotifiedBestPriceVnd)}</strong>`);
-    }
-    if (lastSentAt) {
-      parts.push(`Gửi gần nhất: ${escapeHtml(formatDateTimeVi(lastSentAt))}`);
-    }
-    desc = parts.join(' · ');
-  }
-
-  els.zaloStatusBox.className = `zalo-status-card ${statusClass}`;
-  els.zaloStatusBox.innerHTML = `
-    <div class="zalo-status-top">
-      <span class="zalo-status-title">${title}</span>
-      ${statusBadge}
-    </div>
-    <p class="zalo-status-meta">${desc}</p>
-  `;
 }
 
 function syncNotifyModalVisibility() {
@@ -1094,7 +1085,7 @@ function syncNotifyModalVisibility() {
 function openNotificationModal() {
   state.isNotifyModalOpen = true;
   syncNotifyModalVisibility();
-  renderNotificationsCenter(buildUnifiedNotifications());
+  renderNotificationsCenter(getZaloSentNotifications());
 }
 
 function closeNotificationModal() {
@@ -1102,136 +1093,36 @@ function closeNotificationModal() {
   syncNotifyModalVisibility();
 }
 
-function renderNotificationsCenter(unifiedItems) {
-  renderZaloStatusCard();
-
-  // Đồng bộ thanh trượt ngưỡng cảnh báo trong popup Thông báo
-  els.notifyTargetDisplay.textContent = formatVnd(state.targetPriceVnd);
-  els.notifyTargetRange.value = String(state.targetPriceVnd);
-
-  const candidates = pickBestDealsForAlerts();
-  const hits = candidates.filter((d) => getEffectivePrice(d) <= state.targetPriceVnd);
-  if (hits.length > 0) {
-    els.notifyTargetMatch.innerHTML = `🎯 Hiện có <strong>${hits.length} deal</strong> giờ đẹp đạt ngưỡng ≤ ${formatVnd(
-      state.targetPriceVnd
-    )} (thấp nhất <strong>${formatVnd(getEffectivePrice(hits[0]))}</strong>).`;
-  } else {
-    const lowest = candidates[0] ? formatVnd(getEffectivePrice(candidates[0])) : '—';
-    els.notifyTargetMatch.textContent = `Chưa có deal nào ≤ ${formatVnd(
-      state.targetPriceVnd
-    )}. Giá đáy hiện tại: ${lowest}.`;
-  }
-
-  // Đồng bộ pill lọc trong popup Thông báo
-  els.notifyFilterPills.querySelectorAll('.pill').forEach((btn) => {
-    btn.classList.toggle('active', btn.dataset.notifyFilter === state.notifyFilter);
-  });
-
-  const filtered = unifiedItems.filter((item) => {
-    if (state.notifyFilter === 'unread') return item.unread;
-    if (state.notifyFilter === 'zalo') return item.category === 'zalo';
-    if (state.notifyFilter === 'target') return item.category === 'target';
-    return true;
-  });
-
-  const unreadTotal = unifiedItems.filter((i) => i.unread).length;
+function renderNotificationsCenter(items) {
+  const unreadTotal = items.filter((i) => i.unread).length;
   els.markAllReadBtn.disabled = unreadTotal === 0;
-  els.notifyCountBadge.textContent = `${filtered.length}`;
+  els.notifyCountBadge.textContent = `${items.length} tin`;
 
-  if (filtered.length === 0) {
-    const emptyMsg =
-      state.notifyFilter === 'unread'
-        ? 'Bạn đã đọc hết tất cả thông báo ✓'
-        : state.notifyFilter === 'zalo'
-          ? 'Chưa có lịch sử báo từ Zalo Bot. Khi hệ thống phát hiện mốc giá mới, thông báo sẽ xuất hiện tại đây.'
-          : state.notifyFilter === 'target'
-            ? `Chưa có deal nào ≤ ${formatVnd(state.targetPriceVnd)}. Hãy điều chỉnh ngưỡng cảnh báo hoặc chờ đợt cập nhật tiếp theo.`
-            : 'Chưa có thông báo nào.';
-
+  if (items.length === 0) {
     els.notificationFeedList.innerHTML = `
       <div class="empty-state">
-        <p>${escapeHtml(emptyMsg)}</p>
+        <p>Chưa có tin nhắn nào được gửi từ Zalo Bot.</p>
       </div>
     `;
     return;
   }
 
-  els.notificationFeedList.innerHTML = filtered
-    .map((item) => {
-      let sourceBadge = '';
-      if (item.category === 'zalo') {
-        if (item.zaloStatus === 'sent') {
-          sourceBadge = '<span class="badge badge-ideal">🤖 Zalo Bot · Đã gửi</span>';
-        } else if (item.zaloStatus === 'failed') {
-          sourceBadge = '<span class="badge badge-error">⚠️ Zalo Bot · Chưa gửi được</span>';
-        } else {
-          sourceBadge = '<span class="badge badge-zalo">🤖 Zalo Bot</span>';
-        }
-      } else if (item.category === 'target') {
-        sourceBadge = '<span class="badge badge-ideal">🎯 Đạt ngưỡng</span>';
-      } else {
-        sourceBadge = '<span class="badge badge-bkk">🏆 Giá đáy hiện tại</span>';
-      }
-
-      const dealsHtml = (item.deals || [])
-        .map((deal) => {
-          const isMixed = deal.dealType === 'mixed_oneway';
-          const outAirport = deal.destinationAirport;
-          const retAirport = deal.returnAirport || deal.destinationAirport;
-
-          const linksHtml =
-            isMixed && deal.outboundGoogleFlightsUrl && deal.returnGoogleFlightsUrl
-              ? `
-                <a class="btn btn-sm btn-primary" href="${escapeHtml(deal.outboundGoogleFlightsUrl)}" target="_blank" rel="noopener noreferrer" data-notif-read="${escapeHtml(item.id)}">
-                  Đặt đi (${formatShortVnd(deal.outboundPriceVnd)}) ↗
-                </a>
-                <a class="btn btn-sm btn-primary" href="${escapeHtml(deal.returnGoogleFlightsUrl)}" target="_blank" rel="noopener noreferrer" data-notif-read="${escapeHtml(item.id)}">
-                  Đặt về (${formatShortVnd(deal.returnPriceVnd)}) ↗
-                </a>
-              `
-              : deal.googleFlightsUrl
-                ? `
-                  <a class="btn btn-sm btn-primary" href="${escapeHtml(deal.googleFlightsUrl)}" target="_blank" rel="noopener noreferrer" data-notif-read="${escapeHtml(item.id)}">
-                    Mở Google Flights ↗
-                  </a>
-                `
-                : '';
-
-          return `
-            <div class="notif-deal-item">
-              <div class="notif-deal-top">
-                <strong>${formatVnd(deal.priceVnd)} · ${escapeHtml(deal.tripLabel || '')}</strong>
-                <span>${escapeHtml(deal.airlineName || '')}${isMixed ? ' · Ghép 2 vé 1 chiều' : ''}</span>
-              </div>
-              <div class="notif-deal-legs">
-                <span>Đi: <strong>${formatDateVi(deal.departDate)}</strong> ${escapeHtml(deal.departTime || '')} (SGN → ${escapeHtml(outAirport)})</span>
-                <span>Về: <strong>${formatDateVi(deal.returnDate)}</strong> ${escapeHtml(deal.returnTime || '')} (${escapeHtml(retAirport)} → SGN)</span>
-              </div>
-              ${linksHtml ? `<div class="deal-actions" style="margin-top: 4px;">${linksHtml}</div>` : ''}
-            </div>
-          `;
-        })
-        .join('');
-
-      return `
+  els.notificationFeedList.innerHTML = items
+    .map(
+      (item) => `
         <article class="notif-card ${item.unread ? 'is-unread' : ''}" data-notif-card="${escapeHtml(item.id)}">
           <div class="notif-head">
             <div class="notif-badges">
               ${item.unread ? '<span class="notif-unread-dot" title="Chưa đọc"></span>' : ''}
-              ${sourceBadge}
+              <span class="badge badge-zalo">🤖 Zalo Bot</span>
             </div>
             <span class="notif-time">${escapeHtml(formatDateTimeVi(item.createdAt))}</span>
           </div>
 
-          <div class="notif-title-row">
-            <h3 class="notif-title">${escapeHtml(item.title)}</h3>
-            ${Number.isFinite(item.bestPriceVnd) ? `<span class="notif-price">${formatVnd(item.bestPriceVnd)}</span>` : ''}
-          </div>
-
-          ${dealsHtml ? `<div class="notif-deals">${dealsHtml}</div>` : ''}
+          <pre class="notif-message-text">${escapeHtml(item.messageText)}</pre>
 
           <div class="notif-footer">
-            <span class="notif-time">${item.unread ? 'Thông báo mới' : 'Đã xem'}</span>
+            <span class="notif-time">${item.unread ? 'Tin mới' : 'Đã xem'}</span>
             ${
               item.unread
                 ? `<button type="button" class="btn-link" data-notif-read="${escapeHtml(item.id)}">✓ Đánh dấu đã đọc</button>`
@@ -1239,8 +1130,8 @@ function renderNotificationsCenter(unifiedItems) {
             }
           </div>
         </article>
-      `;
-    })
+      `
+    )
     .join('');
 }
 
@@ -1254,32 +1145,33 @@ function renderAll() {
     const filteredLegs = getFilteredOneWayLegs();
     renderOneWayList(filteredLegs);
   } else {
-    const filteredIgnoringTarget = getFilteredDeals({ ignoreUnderTarget: true });
     const filtered = getFilteredDeals();
     renderHero(filtered);
-    renderTargetSummary(filteredIgnoringTarget);
     renderDeals(filtered);
   }
 
   renderHistory();
 
-  const unifiedNotifications = buildUnifiedNotifications();
-  renderNotificationBadges(unifiedNotifications);
+  const zaloNotifications = getZaloSentNotifications();
+  renderNotificationBadges(zaloNotifications);
   syncNotifyModalVisibility();
   if (state.isNotifyModalOpen) {
-    renderNotificationsCenter(unifiedNotifications);
+    renderNotificationsCenter(zaloNotifications);
   }
 }
 
-function resetFilters() {
-  state.selectedMonth = null;
-  state.duration = '2-3';
+function clearFiltersToAll() {
+  state.weekendSchedule = 'all';
+  state.maxPriceVnd = 0;
   state.airport = 'ALL';
-  state.idealTimeOnly = true;
-  state.directOnly = true;
-  state.underTargetOnly = false;
+  state.idealTimeOnly = false;
+  state.directOnly = false;
   state.matchSelectedOutbound = false;
   state.airline = 'ALL';
+}
+
+function resetFilters() {
+  clearFiltersToAll();
   state.sort = 'price';
 
   syncFilterControls();
@@ -1293,15 +1185,17 @@ function syncFilterControls() {
   els.oneWayDirectionFilters.querySelectorAll('.pill').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.direction === state.oneWayDirection);
   });
-  els.durationFilters.querySelectorAll('.pill').forEach((btn) => {
-    btn.classList.toggle('active', btn.dataset.duration === state.duration);
+  els.weekendScheduleFilters.querySelectorAll('.pill').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.schedule === state.weekendSchedule);
+  });
+  els.maxPriceFilters.querySelectorAll('.pill').forEach((btn) => {
+    btn.classList.toggle('active', Number(btn.dataset.maxPrice) === state.maxPriceVnd);
   });
   els.airportFilters.querySelectorAll('.pill').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.airport === state.airport);
   });
   els.idealTimeToggle.checked = state.idealTimeOnly;
   els.directOnlyToggle.checked = state.directOnly;
-  els.underTargetToggle.checked = state.underTargetOnly;
   els.matchSelectedOutboundToggle.checked = state.matchSelectedOutbound;
   els.airlineSelect.value = state.airline;
   els.sortSelect.value = state.sort;
@@ -1371,11 +1265,21 @@ async function checkAndTriggerBrowserAlert({ isTest = false } = {}) {
   if (!('Notification' in window) || Notification.permission !== 'granted') return;
   if (!isTest && !state.browserNotifyEnabled) return;
 
-  const deals = (state.snapshot?.deals || [])
-    .filter((d) => d.isPreferredDuration && d.isIdealTime && d.isDirect)
-    .sort((a, b) => getEffectivePrice(a) - getEffectivePrice(b));
+  const weekendDeals = (state.snapshot?.deals || []).filter((d) =>
+    Boolean(getDealWeekendSchedule(d))
+  );
+  if (weekendDeals.length === 0) return;
 
-  const best = deals[0] || (state.snapshot?.deals || [])[0];
+  const idealDirect = weekendDeals.filter((d) => d.isIdealTime && d.isDirect);
+  const pool = idealDirect.length > 0 ? idealDirect : weekendDeals;
+  pool.sort((a, b) => {
+    const priA = getDealWeekendSchedule(a)?.priority ? 1 : 0;
+    const priB = getDealWeekendSchedule(b)?.priority ? 1 : 0;
+    if (priA !== priB) return priB - priA;
+    return getEffectivePrice(a) - getEffectivePrice(b);
+  });
+
+  const best = pool[0];
   if (!best) return;
 
   const price = getEffectivePrice(best);
@@ -1391,17 +1295,14 @@ async function checkAndTriggerBrowserAlert({ isTest = false } = {}) {
   }
 
   const isRecordLow = !lastAlerted || price <= lastAlerted.price - 50000;
-  const isNewUnderTarget = price <= state.targetPriceVnd && lastAlerted?.key !== dealKey;
+  if (!isTest && !isRecordLow) return;
 
-  if (!isTest && !isRecordLow && !isNewUnderTarget) return;
-
-  const typeText = best.dealType === 'mixed_oneway' ? 'Ghép 2 vé 1 chiều' : 'Khứ hồi';
   const title = isTest
-    ? `✈ [Thử nghiệm] Vé rẻ nhất: ${formatVnd(price)}`
-    : `🔥 Săn được vé SGN-BKK rẻ nhất: ${formatVnd(price)}!`;
+    ? `✈ [Thử nghiệm] Vé cuối tuần rẻ nhất: ${formatVnd(price)}`
+    : `🔥 Vé cuối tuần SGN-BKK rẻ nhất: ${formatVnd(price)}!`;
   const body =
-    `${best.tripLabel} · ${typeText} · ${best.airlineName}\n` +
-    `Đi: ${formatDateVi(best.departDate)} ${best.departTime || ''} (SGN→${outAirport}) | ` +
+    `${best.airlineName}\n` +
+    `Đi: ${formatDateVi(best.departDate)} ${best.departTime || ''} (SGN→${outAirport})\n` +
     `Về: ${formatDateVi(best.returnDate)} ${best.returnTime || ''} (${retAirport}→SGN)`;
 
   await showBrowserNotification(title, body, '/?openNotifications=1');
@@ -1509,14 +1410,12 @@ async function loadData(forceNetwork = false) {
   } catch (err) {
     els.heroSection.innerHTML = `
       <div class="hero-top"><span class="hero-kicker">Không tải được dữ liệu</span></div>
-      <p style="margin: 6px 0 0; font-size: 13px;">Kiểm tra kết nối mạng hoặc thử nhấn Làm mới. (${escapeHtml(err.message)})</p>
+      <p style="margin: 6px 0 0; font-size: 13px;">Kiểm tra kết nối mạng hoặc thử tải lại trang. (${escapeHtml(err.message)})</p>
     `;
   }
 }
 
 function bindEvents() {
-  els.refreshBtn.addEventListener('click', () => loadData(true));
-
   els.notifyNavBtn.addEventListener('click', () => {
     if (state.isNotifyModalOpen) {
       closeNotificationModal();
@@ -1553,18 +1452,11 @@ function bindEvents() {
   });
 
   els.markAllReadBtn.addEventListener('click', () => {
-    const items = buildUnifiedNotifications();
+    const items = getZaloSentNotifications();
     for (const item of items) {
       state.readNotificationIds.add(item.id);
     }
     saveReadNotificationIds(state.readNotificationIds);
-    renderAll();
-  });
-
-  els.notifyFilterPills.addEventListener('click', (e) => {
-    const btn = e.target.closest('.pill[data-notify-filter]');
-    if (!btn) return;
-    state.notifyFilter = btn.dataset.notifyFilter;
     renderAll();
   });
 
@@ -1589,12 +1481,6 @@ function bindEvents() {
         renderAll();
       }
     }
-  });
-
-  els.notifyTargetRange.addEventListener('input', (e) => {
-    state.targetPriceVnd = Number(e.target.value);
-    localStorage.setItem(STORAGE_KEY_TARGET, String(state.targetPriceVnd));
-    renderAll();
   });
 
   els.oneWayDirectionFilters.addEventListener('click', (e) => {
@@ -1648,12 +1534,6 @@ function bindEvents() {
     renderAll();
   });
 
-  els.targetPriceRange.addEventListener('input', (e) => {
-    state.targetPriceVnd = Number(e.target.value);
-    localStorage.setItem(STORAGE_KEY_TARGET, String(state.targetPriceVnd));
-    renderAll();
-  });
-
   els.enableNotifyBtn.addEventListener('click', async () => {
     if (!('Notification' in window)) return;
 
@@ -1688,18 +1568,31 @@ function bindEvents() {
     if (!btn) return;
     const month = btn.dataset.month;
     state.selectedMonth = state.selectedMonth === month ? null : month;
+    // Khi chọn xem 1 tháng (hoặc bỏ chọn để xem cả 12 tháng), mở bộ lọc về Tất cả để hiện toàn bộ vé
+    clearFiltersToAll();
+    syncFilterControls();
     renderAll();
   });
 
   els.clearMonthBtn.addEventListener('click', () => {
     state.selectedMonth = null;
+    clearFiltersToAll();
+    syncFilterControls();
     renderAll();
   });
 
-  els.durationFilters.addEventListener('click', (e) => {
-    const btn = e.target.closest('.pill[data-duration]');
+  els.weekendScheduleFilters.addEventListener('click', (e) => {
+    const btn = e.target.closest('.pill[data-schedule]');
     if (!btn) return;
-    state.duration = btn.dataset.duration;
+    state.weekendSchedule = btn.dataset.schedule;
+    syncFilterControls();
+    renderAll();
+  });
+
+  els.maxPriceFilters.addEventListener('click', (e) => {
+    const btn = e.target.closest('.pill[data-max-price]');
+    if (!btn) return;
+    state.maxPriceVnd = Number(btn.dataset.maxPrice) || 0;
     syncFilterControls();
     renderAll();
   });
@@ -1719,11 +1612,6 @@ function bindEvents() {
 
   els.directOnlyToggle.addEventListener('change', (e) => {
     state.directOnly = e.target.checked;
-    renderAll();
-  });
-
-  els.underTargetToggle.addEventListener('change', (e) => {
-    state.underTargetOnly = e.target.checked;
     renderAll();
   });
 

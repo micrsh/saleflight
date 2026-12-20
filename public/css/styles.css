@@ -471,6 +471,20 @@ body {
   border-color: color-mix(in srgb, var(--amber) 30%, transparent);
 }
 
+.month-tile.tier-muted {
+  background: var(--surface-muted);
+  border-color: var(--border);
+  opacity: 0.78;
+}
+
+.month-tile.tier-muted .month-price {
+  color: var(--text-muted);
+}
+
+.month-tile.tier-muted:hover {
+  opacity: 1;
+}
+
 .month-tile.unavailable {
   border-style: dashed;
   opacity: 0.65;
@@ -689,6 +703,12 @@ body {
 .badge-mix {
   background: var(--violet-soft);
   color: var(--violet);
+  border-color: transparent;
+}
+
+.badge-priority {
+  background: var(--amber-soft);
+  color: var(--amber);
   border-color: transparent;
 }
 
@@ -1076,22 +1096,30 @@ body {
   background: var(--surface-muted);
 }
 
-.notif-feed-wrap {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.notif-feed-head {
+.notif-toolbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
   flex-wrap: wrap;
+  gap: 8px;
 }
 
-.notify-filter-row {
+.notif-message-text {
   margin: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--text);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.notif-card.is-unread .notif-message-text {
+  background: var(--surface-muted);
 }
 
 .notif-list {

@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CONFIG } from './config.mjs';
+import { CONFIG, formatDateWithWeekdayVi, matchWeekendSchedule } from './config.mjs';
 import {
   isFirebaseConfigured,
   isFirebaseWriteConfigured,
@@ -22,12 +22,6 @@ const ZALO_MAX_TEXT_LENGTH = 1980;
 function formatVnd(amount) {
   if (!Number.isFinite(amount)) return '—';
   return `${new Intl.NumberFormat('vi-VN').format(Math.round(amount))}đ`;
-}
-
-function formatDateShort(isoDate) {
-  if (!isoDate) return '';
-  const [y, m, d] = isoDate.split('-');
-  return `${d}/${m}/${y}`;
 }
 
 function getEffectivePrice(deal) {
@@ -189,11 +183,23 @@ async function writeNotificationFeed(feed) {
 
 function serializeDealForFeed(deal) {
   const isMixed = deal.dealType === 'mixed_oneway';
+  const schedule =
+    deal.weekendScheduleId && deal.weekendScheduleLabel
+      ? {
+          id: deal.weekendScheduleId,
+          label: deal.weekendScheduleLabel,
+          priority: Boolean(deal.isPriorityWeekend),
+        }
+      : matchWeekendSchedule(deal.departDate, deal.returnDate, deal.nights);
+
   return {
     id: deal.id,
     dealType: deal.dealType || 'roundtrip',
     priceVnd: getEffectivePrice(deal),
     tripLabel: deal.tripLabel,
+    weekendScheduleId: schedule?.id || null,
+    weekendScheduleLabel: schedule?.label || null,
+    isPriorityWeekend: Boolean(schedule?.priority),
     airlineName: deal.airlineName,
     departDate: deal.departDate,
     departTime: deal.departTime || null,
@@ -205,24 +211,39 @@ function serializeDealForFeed(deal) {
     isDirect: Boolean(deal.isDirect),
     outboundPriceVnd: isMixed && deal.outboundLeg ? deal.outboundLeg.priceVnd : null,
     returnPriceVnd: isMixed && deal.returnLeg ? deal.returnLeg.priceVnd : null,
-    googleFlightsUrl: deal.liveVerification?.googleFlightsUrl || deal.links?.googleFlights || null,
-    outboundGoogleFlightsUrl: isMixed && deal.outboundLeg ? deal.outboundLeg.links?.googleFlights || null : null,
-    returnGoogleFlightsUrl: isMixed && deal.returnLeg ? deal.returnLeg.links?.googleFlights || null : null,
   };
+}
+
+function getDealWeekendSchedule(deal) {
+  if (deal.weekendScheduleId) {
+    return {
+      id: deal.weekendScheduleId,
+      label: deal.weekendScheduleLabel || '',
+      priority: Boolean(deal.isPriorityWeekend),
+    };
+  }
+  return matchWeekendSchedule(deal.departDate, deal.returnDate, deal.nights);
 }
 
 export function pickBestCandidates(deals) {
   if (!Array.isArray(deals) || deals.length === 0) return [];
 
+  const weekendDeals = deals.filter((d) => Boolean(getDealWeekendSchedule(d)));
+  if (weekendDeals.length === 0) return [];
+
   const tiers = [
-    deals.filter((d) => d.isPreferredDuration && d.isIdealTime && d.isDirect),
-    deals.filter((d) => d.isPreferredDuration && d.isDirect),
-    deals.filter((d) => d.isPreferredDuration),
-    deals,
+    weekendDeals.filter((d) => d.isIdealTime && d.isDirect),
+    weekendDeals.filter((d) => d.isDirect),
+    weekendDeals,
   ];
 
   const chosen = tiers.find((list) => list.length > 0) || [];
-  return [...chosen].sort((a, b) => getEffectivePrice(a) - getEffectivePrice(b));
+  return [...chosen].sort((a, b) => {
+    const priA = getDealWeekendSchedule(a)?.priority ? 1 : 0;
+    const priB = getDealWeekendSchedule(b)?.priority ? 1 : 0;
+    if (priA !== priB) return priB - priA;
+    return getEffectivePrice(a) - getEffectivePrice(b);
+  });
 }
 
 export function evaluateTrigger(snapshot, alertState, options = {}) {
@@ -329,61 +350,38 @@ function formatDealBlockForZalo(deal, idx) {
   const price = formatVnd(getEffectivePrice(deal));
   const outAirport = deal.destinationAirport;
   const retAirport = deal.returnAirport || deal.destinationAirport;
-  const isMixed = deal.dealType === 'mixed_oneway';
-  const typeTag = isMixed ? '🧩 Ghép 2 vé 1 chiều' : '🎫 Khứ hồi';
+  const departTimeStr = deal.departTime ? ` · ${deal.departTime}` : '';
+  const returnTimeStr = deal.returnTime ? ` · ${deal.returnTime}` : '';
 
-  const lines = [
-    `#${idx + 1} · ${price} (${deal.tripLabel} · ${typeTag})`,
-    `• Đi: ${formatDateShort(deal.departDate)} ${deal.departTime || ''} (SGN → ${outAirport})`,
-    `• Về: ${formatDateShort(deal.returnDate)} ${deal.returnTime || ''} (${retAirport} → SGN)`,
-    `• Hãng: ${deal.airlineName}`,
-  ];
-
-  if (isMixed && deal.outboundLeg && deal.returnLeg) {
-    lines.push(
-      `• Giá tách: Đi ${formatVnd(deal.outboundLeg.priceVnd)} + Về ${formatVnd(
-        deal.returnLeg.priceVnd
-      )}`
-    );
-    lines.push(`• Đặt đi: ${deal.outboundLeg.links.googleFlights}`);
-    lines.push(`• Đặt về: ${deal.returnLeg.links.googleFlights}`);
-  } else {
-    const url = deal.liveVerification?.googleFlightsUrl || deal.links.googleFlights;
-    lines.push(`• Đặt vé: ${url}`);
-  }
-
-  return lines.join('\n');
+  return [
+    `#${idx + 1} · ${price} · ${deal.airlineName}`,
+    `• Đi: ${formatDateWithWeekdayVi(deal.departDate)}${departTimeStr} (SGN → ${outAirport})`,
+    `• Về: ${formatDateWithWeekdayVi(deal.returnDate)}${returnTimeStr} (${retAirport} → SGN)`,
+  ].join('\n');
 }
 
 export function buildZaloMessage(evalResult, snapshot) {
-  const appUrl = (process.env.APP_URL || '').trim();
   const demoTag = snapshot.mode === 'demo' ? ' [DEMO]' : '';
-  const best = evalResult.bestDeal;
-  const bestPrice = formatVnd(evalResult.bestPrice);
 
   const header = [
-    `✈️ Saleflight 2027${demoTag} — Săn được vé rẻ nhất!`,
+    `✈️ Saleflight 2027${demoTag} — Vé rẻ cuối tuần`,
     `🔥 ${evalResult.reason}`,
-    `💰 Giá tốt nhất hiện tại: ${bestPrice} (${best.tripLabel})`,
   ].join('\n');
-
-  const footer = appUrl ? `\n\n📱 Mở PWA Saleflight 2027:\n${appUrl}` : '';
 
   const blocks = [];
   for (let idx = 0; idx < evalResult.featuredDeals.length; idx++) {
     const block = formatDealBlockForZalo(evalResult.featuredDeals[idx], idx);
-    const candidate = `${header}\n\n${[...blocks, block].join('\n\n')}${footer}`;
+    const candidate = `${header}\n\n${[...blocks, block].join('\n\n')}`;
     if (candidate.length <= ZALO_MAX_TEXT_LENGTH) {
       blocks.push(block);
     } else if (blocks.length === 0) {
-      // Đảm bảo luôn gửi ít nhất deal #1 dù URL dài
       return `${candidate.slice(0, ZALO_MAX_TEXT_LENGTH - 3)}...`;
     } else {
       break;
     }
   }
 
-  return `${header}\n\n${blocks.join('\n\n')}${footer}`.trim();
+  return `${header}\n\n${blocks.join('\n\n')}`.trim();
 }
 
 async function sendZaloBot(text) {
@@ -476,7 +474,14 @@ export function getConfiguredChannels() {
   return token && chatIds.length > 0 ? ['zalo'] : [];
 }
 
-async function appendNotificationFeed({ evalResult, snapshot, zaloConfigured, zaloStatus, zaloError }) {
+async function appendNotificationFeed({
+  evalResult,
+  snapshot,
+  zaloConfigured,
+  zaloStatus,
+  zaloError,
+  messageText,
+}) {
   const feed = await readNotificationFeed();
   const nowIso = new Date().toISOString();
   const dedupeKey = `${evalResult.triggerType}|${evalResult.bestDeal.id}|${evalResult.bestPrice}|${zaloStatus}`;
@@ -488,6 +493,7 @@ async function appendNotificationFeed({ evalResult, snapshot, zaloConfigured, za
     type: evalResult.triggerType || 'first_milestone',
     title: evalResult.reason,
     reason: evalResult.reason,
+    messageText: messageText || null,
     bestPriceVnd: evalResult.bestPrice,
     targetPriceVnd: evalResult.targetPriceVnd,
     mode: snapshot.mode || 'live',
@@ -587,14 +593,15 @@ export async function evaluateAndNotify(snapshot, options = {}) {
     }
   }
 
-  // Ghi nhận vào public/data/notifications.json để hiển thị trên mục Thông báo của PWA
-  if (snapshot.mode === 'live' || force) {
+  // Chỉ ghi nhận vào lịch sử thông báo trên PWA khi Zalo Bot thực sự đã gửi thành công
+  if (zaloStatus === 'sent' && (snapshot.mode === 'live' || force)) {
     await appendNotificationFeed({
       evalResult,
       snapshot,
       zaloConfigured,
       zaloStatus,
       zaloError,
+      messageText: zaloMessage,
     });
   }
 

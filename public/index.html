@@ -26,7 +26,7 @@
           <div class="brand-icon" aria-hidden="true">✈</div>
           <div>
             <h1>Saleflight 2027</h1>
-            <p class="brand-sub">SGN ↔ BKK &amp; DMK · Khứ hồi &amp; Ghép 1 chiều</p>
+            <p class="brand-sub">SGN ↔ BKK &amp; DMK · Vé rẻ cuối tuần</p>
           </div>
         </div>
         <div class="topbar-actions">
@@ -35,7 +35,7 @@
             id="notifyNavBtn"
             class="btn btn-sm btn-ghost btn-notify-nav"
             type="button"
-            title="Xem thông báo săn vé"
+            title="Xem thông báo Zalo Bot"
             aria-label="Xem thông báo"
             aria-haspopup="dialog"
             aria-controls="notificationModal"
@@ -47,9 +47,6 @@
           </button>
           <button id="installBtn" class="btn btn-sm btn-primary hidden" type="button">
             + Cài App
-          </button>
-          <button id="refreshBtn" class="btn btn-sm btn-ghost" type="button" title="Tải lại dữ liệu mới nhất">
-            ↻ Làm mới
           </button>
         </div>
       </div>
@@ -110,33 +107,6 @@
         <div id="builderSummary" class="builder-summary hidden"></div>
       </section>
 
-      <!-- Target Price Hunter -->
-      <section id="targetPanel" class="panel target-panel" aria-label="Ngưỡng săn vé mục tiêu">
-        <div class="target-header">
-          <div>
-            <h2 class="section-title">Ngưỡng săn vé mục tiêu</h2>
-            <p class="section-sub" id="targetPriceSub">
-              Đánh dấu nổi bật các cặp vé khứ hồi rẻ hơn mức bạn mong muốn
-            </p>
-          </div>
-          <div class="target-value-wrap">
-            <strong id="targetPriceDisplay">2.500.000đ</strong>
-          </div>
-        </div>
-        <div class="target-controls">
-          <input
-            id="targetPriceRange"
-            type="range"
-            min="1500000"
-            max="5000000"
-            step="100000"
-            value="2500000"
-            aria-label="Điều chỉnh ngưỡng giá mục tiêu"
-          />
-          <div id="targetMatchSummary" class="target-match-text"></div>
-        </div>
-      </section>
-
       <!-- 2027 Monthly Heatmap -->
       <section id="monthSection" class="panel" aria-label="Lịch giá 12 tháng năm 2027">
         <div class="panel-header">
@@ -164,25 +134,42 @@
           </div>
           <label id="matchSelectedOutboundWrap" class="toggle-chip hidden" style="margin-top: 4px; width: fit-content;">
             <input id="matchSelectedOutboundToggle" type="checkbox" checked />
-            <span id="matchSelectedOutboundText">Chỉ hiện ngày về khớp 3N2Đ / 4N3Đ</span>
+            <span id="matchSelectedOutboundText">Chỉ hiện ngày về khớp lịch cuối tuần</span>
           </label>
         </div>
 
-        <!-- Duration filter (Combo / Roundtrip modes) -->
-        <div id="durationGroup" class="filter-group">
-          <span class="filter-label">Độ dài chuyến đi</span>
-          <div class="pill-row" id="durationFilters">
-            <button type="button" class="pill active" data-duration="2-3">3N2Đ &amp; 4N3Đ</button>
-            <button type="button" class="pill" data-duration="2">Chỉ 3N2Đ</button>
-            <button type="button" class="pill" data-duration="3">Chỉ 4N3Đ</button>
-            <button type="button" class="pill" data-duration="all">Tất cả</button>
+        <!-- Weekend / Schedule filter (Combo / Roundtrip modes) -->
+        <div id="weekendScheduleGroup" class="filter-group">
+          <span class="filter-label">Lịch bay</span>
+          <div class="pill-row" id="weekendScheduleFilters">
+            <button type="button" class="pill" data-schedule="all">Tất cả</button>
+            <button type="button" class="pill active" data-schedule="weekend">Cuối tuần</button>
+            <button type="button" class="pill" data-schedule="fri-sun">★ T6 → CN (Ưu tiên)</button>
+            <button type="button" class="pill" data-schedule="thu-sun">T5 → CN</button>
+            <button type="button" class="pill" data-schedule="fri-mon">T6 → T2</button>
+            <button type="button" class="pill" data-schedule="fri-tue">T6 → T3</button>
+          </div>
+        </div>
+
+        <!-- Quick Max Price filter (Combo / Roundtrip modes) -->
+        <div id="maxPriceGroup" class="filter-group">
+          <span class="filter-label">Mức giá tối đa</span>
+          <div class="pill-row" id="maxPriceFilters">
+            <button type="button" class="pill active" data-max-price="0">Tất cả</button>
+            <button type="button" class="pill" data-max-price="2000000">≤ 2tr</button>
+            <button type="button" class="pill" data-max-price="2500000">≤ 2.5tr</button>
+            <button type="button" class="pill" data-max-price="3000000">≤ 3tr</button>
+            <button type="button" class="pill" data-max-price="3500000">≤ 3.5tr</button>
+            <button type="button" class="pill" data-max-price="4000000">≤ 4tr</button>
+            <button type="button" class="pill" data-max-price="4500000">≤ 4.5tr</button>
+            <button type="button" class="pill" data-max-price="5000000">≤ 5tr</button>
           </div>
         </div>
 
         <div class="filter-group">
           <span class="filter-label">Sân bay Bangkok</span>
           <div class="pill-row" id="airportFilters">
-            <button type="button" class="pill active" data-airport="ALL">BKK + DMK</button>
+            <button type="button" class="pill active" data-airport="ALL">Tất cả</button>
             <button type="button" class="pill" data-airport="DMK">DMK (Don Mueang)</button>
             <button type="button" class="pill" data-airport="BKK">BKK (Suvarnabhumi)</button>
           </div>
@@ -196,10 +183,6 @@
           <label class="toggle-chip">
             <input id="directOnlyToggle" type="checkbox" checked />
             <span>Chỉ bay thẳng</span>
-          </label>
-          <label id="underTargetWrap" class="toggle-chip">
-            <input id="underTargetToggle" type="checkbox" />
-            <span>Chỉ hiện ≤ ngưỡng săn</span>
           </label>
         </div>
 
@@ -261,8 +244,8 @@
       <div class="notif-modal-dialog">
         <div class="notif-modal-header">
           <div>
-            <h2 id="notificationModalTitle" class="section-title">🔔 Thông báo săn vé</h2>
-            <p class="section-sub">Cập nhật deal chạm ngưỡng &amp; lịch sử báo qua Zalo Bot</p>
+            <h2 id="notificationModalTitle" class="section-title">🔔 Thông báo Zalo Bot</h2>
+            <p class="section-sub">Lịch sử nội dung săn vé Zalo Bot đã gửi</p>
           </div>
           <div class="notif-modal-header-actions">
             <button id="markAllReadBtn" type="button" class="btn btn-sm btn-ghost">
@@ -281,55 +264,19 @@
         </div>
 
         <div class="notif-modal-body">
-          <div id="zaloStatusBox" class="zalo-status-card status-pending"></div>
-
-          <div class="notify-settings-box">
-            <div class="target-header" style="margin-bottom: 6px;">
-              <div>
-                <h3 class="subsection-title">Ngưỡng cảnh báo trên ứng dụng</h3>
-                <p class="section-sub">Hiển thị các deal ≤ ngưỡng này trong hộp thư thông báo</p>
-              </div>
-              <div class="target-value-wrap">
-                <strong id="notifyTargetDisplay">2.500.000đ</strong>
-              </div>
+          <div class="notif-toolbar">
+            <div class="notify-actions">
+              <button id="enableNotifyBtn" type="button" class="btn btn-sm btn-ghost">
+                🔔 Bật thông báo trình duyệt
+              </button>
+              <button id="testNotifyBtn" type="button" class="btn btn-sm btn-ghost hidden">
+                Gửi thử trên PWA
+              </button>
             </div>
-            <div class="target-controls">
-              <input
-                id="notifyTargetRange"
-                type="range"
-                min="1500000"
-                max="5000000"
-                step="100000"
-                value="2500000"
-                aria-label="Điều chỉnh ngưỡng thông báo trên ứng dụng"
-              />
-              <div id="notifyTargetMatch" class="target-match-text"></div>
-            </div>
-            <div class="notify-bar">
-              <div class="notify-actions">
-                <button id="enableNotifyBtn" type="button" class="btn btn-sm btn-ghost">
-                  🔔 Bật thông báo trình duyệt
-                </button>
-                <button id="testNotifyBtn" type="button" class="btn btn-sm btn-ghost hidden">
-                  Gửi thử trên PWA
-                </button>
-              </div>
-            </div>
+            <span id="notifyCountBadge" class="count-badge">0 tin</span>
           </div>
 
-          <div class="notif-feed-wrap">
-            <div class="notif-feed-head">
-              <div class="pill-row notify-filter-row" id="notifyFilterPills">
-                <button type="button" class="pill active" data-notify-filter="all">Tất cả</button>
-                <button type="button" class="pill" data-notify-filter="unread">Chưa đọc</button>
-                <button type="button" class="pill" data-notify-filter="zalo">Zalo Bot</button>
-                <button type="button" class="pill" data-notify-filter="target">Đạt ngưỡng</button>
-              </div>
-              <span id="notifyCountBadge" class="count-badge">0</span>
-            </div>
-
-            <div id="notificationFeedList" class="notif-list"></div>
-          </div>
+          <div id="notificationFeedList" class="notif-list"></div>
         </div>
       </div>
     </div>

@@ -1,7 +1,13 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CONFIG, getAirlineName } from './config.mjs';
+import {
+  CONFIG,
+  getAirlineName,
+  getIsoWeekday,
+  isAllowedOneWayDate,
+  matchWeekendSchedule,
+} from './config.mjs';
 import {
   getFirebaseRootPath,
   isFirebaseConfigured,
@@ -142,6 +148,7 @@ function enrichRoundtripDeal(raw) {
 
   const nights = calcNights(depart.date, ret.date);
   if (nights < CONFIG.minStoredNights || nights > CONFIG.maxStoredNights) return null;
+  const weekendSchedule = matchWeekendSchedule(depart.date, ret.date, nights);
 
   const destAirport = String(raw.destination_airport || raw.destination || 'BKK').toUpperCase();
   if (!CONFIG.route.destinations.includes(destAirport)) return null;
@@ -193,6 +200,10 @@ function enrichRoundtripDeal(raw) {
     month: depart.date.slice(0, 7),
     nights,
     tripLabel: `${nights + 1}N${nights}Đ`,
+    isWeekendTrip: Boolean(weekendSchedule),
+    weekendScheduleId: weekendSchedule?.id || null,
+    weekendScheduleLabel: weekendSchedule?.label || null,
+    isPriorityWeekend: Boolean(weekendSchedule?.priority),
     priceVnd,
     airlineCode,
     airlineCodes: airlineCode ? [airlineCode] : [],
@@ -265,6 +276,8 @@ function enrichOneWayLeg(raw, direction) {
     bangkokAirport,
     bangkokLabel: CONFIG.route.destinationNames[bangkokAirport] || bangkokAirport,
     date: dep.date,
+    weekday: getIsoWeekday(dep.date),
+    isWeekendLeg: isAllowedOneWayDate(dep.date, direction),
     time: dep.time,
     minutes: dep.minutes,
     hasExactTime: dep.hasExactTime,
@@ -327,8 +340,8 @@ function pickTopLegsPerDate(legs) {
 }
 
 /**
- * Tự động ghép 2 vé 1 chiều (SGN → BKK/DMK + BKK/DMK → SGN) theo số đêm 3N2Đ & 4N3Đ
- * kể cả khác hãng và khác sân bay để tìm tổng giá rẻ nhất.
+ * Tự động ghép 2 vé 1 chiều (SGN → BKK/DMK + BKK/DMK → SGN) cho mọi ngày (2, 3, 4 đêm),
+ * đồng thời gắn nhãn & ưu tiên 4 lịch cuối tuần (T6→CN, T5→CN, T6→T2, T6→T3).
  */
 function buildOneWayCombos(outboundLegs, returnLegs) {
   if (!CONFIG.oneWayCombo?.enabled) return [];
@@ -344,6 +357,8 @@ function buildOneWayCombos(outboundLegs, returnLegs) {
       const retDate = addDays(depDate, nights);
       const retList = returnByDate.get(retDate);
       if (!retList || retList.length === 0) continue;
+
+      const schedule = matchWeekendSchedule(depDate, retDate, nights);
 
       for (const out of outList) {
         for (const ret of retList) {
@@ -404,6 +419,10 @@ function buildOneWayCombos(outboundLegs, returnLegs) {
             month: out.date.slice(0, 7),
             nights,
             tripLabel: `${nights + 1}N${nights}Đ`,
+            isWeekendTrip: Boolean(schedule),
+            weekendScheduleId: schedule?.id || null,
+            weekendScheduleLabel: schedule?.label || null,
+            isPriorityWeekend: Boolean(schedule?.priority),
             priceVnd: totalPriceVnd,
             airlineCode,
             airlineCodes,
@@ -473,10 +492,17 @@ function buildOneWayCombos(outboundLegs, returnLegs) {
     }
   }
 
-  // Giữ top combo rẻ nhất theo từng tháng + tổng thể để tháng nào cũng có dữ liệu đẹp
-  combos.sort((a, b) => a.priceVnd - b.priceVnd || a.departDate.localeCompare(b.departDate));
+  // Giữ top combo ưu tiên cuối tuần (T6→CN trước) + giá rẻ nhất cho từng tháng để tháng nào cũng đủ dữ liệu
+  combos.sort((a, b) => {
+    const priDiff = (b.isPriorityWeekend ? 1 : 0) - (a.isPriorityWeekend ? 1 : 0);
+    if (priDiff !== 0) return priDiff;
+    const wkDiff = (b.isWeekendTrip ? 1 : 0) - (a.isWeekendTrip ? 1 : 0);
+    if (wkDiff !== 0) return wkDiff;
+    if (a.priceVnd !== b.priceVnd) return a.priceVnd - b.priceVnd;
+    return a.departDate.localeCompare(b.departDate);
+  });
 
-  const perMonthCap = 30;
+  const perMonthCap = 40;
   const monthCounts = new Map();
   const kept = [];
   for (const c of combos) {
@@ -628,12 +654,20 @@ async function verifyTopDealsWithSerpApi(deals) {
     return { verifiedCount: 0, skipped: true };
   }
 
-  // Xác thực Top N deal khứ hồi cùng sân bay rẻ nhất (ưu tiên 3N2Đ/4N3Đ & giờ đẹp & bay thẳng)
+  // Xác thực Top N deal khứ hồi cùng sân bay rẻ nhất (ưu tiên T6→CN, cuối tuần, giờ đẹp & bay thẳng)
   const candidates = deals
-    .filter((d) => d.isPreferredDuration && !d.isMixedAirport)
+    .filter((d) => !d.isMixedAirport)
     .sort((a, b) => {
-      const scoreA = (a.isIdealTime ? 0 : 1) * 10 + (a.isDirect ? 0 : 1);
-      const scoreB = (b.isIdealTime ? 0 : 1) * 10 + (b.isDirect ? 0 : 1);
+      const scoreA =
+        (a.isPriorityWeekend ? 0 : 1) * 1000 +
+        (a.isWeekendTrip ? 0 : 1) * 100 +
+        (a.isIdealTime ? 0 : 1) * 10 +
+        (a.isDirect ? 0 : 1);
+      const scoreB =
+        (b.isPriorityWeekend ? 0 : 1) * 1000 +
+        (b.isWeekendTrip ? 0 : 1) * 100 +
+        (b.isIdealTime ? 0 : 1) * 10 +
+        (b.isDirect ? 0 : 1);
       if (scoreA !== scoreB) return scoreA - scoreB;
       return a.priceVnd - b.priceVnd;
     });
@@ -708,6 +742,8 @@ function deduplicateAndSortDeals(deals) {
   }
 
   return Array.from(map.values()).sort((a, b) => {
+    const priDiff = (b.isPriorityWeekend ? 1 : 0) - (a.isPriorityWeekend ? 1 : 0);
+    if (priDiff !== 0) return priDiff;
     if (a.priceVnd !== b.priceVnd) return a.priceVnd - b.priceVnd;
     return a.departDate.localeCompare(b.departDate);
   });
@@ -763,7 +799,7 @@ function generateDemoData() {
     { dest: 'DMK', dep: '2027-09-10T09:10:00+07:00', ret: '2027-09-12T20:15:00+07:00', airline: 'SL', num: '219', price: 1980000, tr: 0, dur: 95 },
     { dest: 'BKK', dep: '2027-09-16T11:45:00+07:00', ret: '2027-09-19T19:05:00+07:00', airline: 'VN', num: '601', price: 2890000, tr: 0, dur: 95 },
     { dest: 'DMK', dep: '2027-10-08T08:50:00+07:00', ret: '2027-10-10T19:30:00+07:00', airline: 'FD', num: '651', price: 2340000, tr: 0, dur: 95 },
-    { dest: 'BKK', dep: '2027-10-21T09:00:00+07:00', ret: '2027-10-25T17:40:00+07:00', airline: 'PG', num: '992', price: 2790000, tr: 0, dur: 95 },
+    { dest: 'BKK', dep: '2027-10-15T09:00:00+07:00', ret: '2027-10-19T17:40:00+07:00', airline: 'PG', num: '992', price: 2490000, tr: 0, dur: 95 },
     { dest: 'DMK', dep: '2027-10-15T07:10:00+07:00', ret: '2027-10-18T22:15:00+07:00', airline: 'AK', num: '521', price: 2210000, tr: 1, dur: 295 },
   ];
 
@@ -787,6 +823,7 @@ function generateDemoData() {
     { orig: 'BKK', dep: '2027-03-15T18:20:00+07:00', airline: 'VZ', num: '974', price: 1040000, tr: 0, dur: 90 },
     { orig: 'DMK', dep: '2027-05-16T19:50:00+07:00', airline: 'FD', num: '658', price: 880000, tr: 0, dur: 95 },
     { orig: 'DMK', dep: '2027-05-17T20:25:00+07:00', airline: 'SL', num: '220', price: 910000, tr: 0, dur: 95 },
+    { orig: 'BKK', dep: '2027-05-18T18:10:00+07:00', airline: 'VJ', num: '806', price: 870000, tr: 0, dur: 90 },
     { orig: 'DMK', dep: '2027-05-23T18:30:00+07:00', airline: 'FD', num: '656', price: 920000, tr: 0, dur: 95 },
     { orig: 'BKK', dep: '2027-06-13T19:15:00+07:00', airline: 'VJ', num: '806', price: 990000, tr: 0, dur: 90 },
     { orig: 'DMK', dep: '2027-08-15T19:40:00+07:00', airline: 'FD', num: '658', price: 850000, tr: 0, dur: 95 },
@@ -1048,6 +1085,7 @@ async function main() {
       year: CONFIG.year,
       currency: CONFIG.currency,
       preferredNights: CONFIG.preferredNights,
+      weekendSchedules: CONFIG.weekend.schedules,
       outboundWindow: CONFIG.outboundWindow,
       returnWindow: CONFIG.returnWindow,
       defaultTargetPriceVnd: CONFIG.defaultTargetPriceVnd,
@@ -1060,8 +1098,8 @@ async function main() {
       oneWayReturnCount: returnLegs.length,
       preferredDurationDeals: preferredDeals.length,
       idealDirectDeals: idealDeals.length,
-      cheapestAllVnd: allDeals.length ? allDeals[0].priceVnd : null,
-      cheapestIdealVnd: idealDeals.length ? idealDeals[0].priceVnd : null,
+      cheapestAllVnd: allDeals.length ? Math.min(...allDeals.map((d) => d.priceVnd)) : null,
+      cheapestIdealVnd: idealDeals.length ? Math.min(...idealDeals.map((d) => d.priceVnd)) : null,
       availableMonths: months.filter((m) => m.available).length,
       ...metaStats,
     },

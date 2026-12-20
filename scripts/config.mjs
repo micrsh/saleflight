@@ -12,8 +12,21 @@ export const CONFIG = {
   currency: 'VND',
   timezoneOffsetHours: 7, // UTC+7 (Asia/Ho_Chi_Minh & Asia/Bangkok)
 
-  // Độ dài chuyến đi mặc định: 3 ngày 2 đêm (2 đêm) hoặc 4 ngày 3 đêm (3 đêm)
-  preferredNights: [2, 3],
+  // Lịch bay cuối tuần được phép (chỉ quét & săn vé theo đúng 4 cặp ngày này)
+  // JS UTC day-of-week: 0=CN, 1=T2, 2=T3, 3=T4, 4=T5, 5=T6, 6=T7
+  weekend: {
+    allowedOutboundDays: [4, 5], // Thứ 5, Thứ 6
+    allowedReturnDays: [0, 1, 2], // Chủ Nhật, Thứ 2, Thứ 3
+    schedules: [
+      { id: 'fri-sun', label: 'T6 → CN', departDow: 5, returnDow: 0, nights: 2, priority: true },
+      { id: 'thu-sun', label: 'T5 → CN', departDow: 4, returnDow: 0, nights: 3, priority: false },
+      { id: 'fri-mon', label: 'T6 → T2', departDow: 5, returnDow: 1, nights: 3, priority: false },
+      { id: 'fri-tue', label: 'T6 → T3', departDow: 5, returnDow: 2, nights: 4, priority: false },
+    ],
+  },
+
+  // Lưu toàn bộ vé lấy được từ API (1–10 đêm), đồng thời gắn nhãn 4 lịch cuối tuần để lọc/ưu tiên
+  preferredNights: [2, 3, 4],
   minStoredNights: 1,
   maxStoredNights: 10,
 
@@ -22,8 +35,8 @@ export const CONFIG = {
     enabled: true,
     allowMixedAirports: true, // Cho phép đi BKK về DMK (hoặc ngược lại) nếu rẻ hơn
     allowMixedAirlines: true, // Cho phép ghép khác hãng (VD: đi Vietjet + về AirAsia)
-    nightsToCombine: [2, 3], // Ghép tự động các cặp 3N2Đ (2 đêm) và 4N3Đ (3 đêm)
-    maxCombosStored: 250,
+    nightsToCombine: [2, 3, 4], // Ghép tự động các cặp 2, 3, 4 đêm (bao gồm 4 lịch cuối tuần lẫn ngày khác)
+    maxCombosStored: 350,
   },
 
   // Khung giờ bay đẹp mặc định (giờ địa phương UTC+7)
@@ -83,4 +96,45 @@ export function getAirlineName(code) {
   if (!code) return 'Hãng bay';
   const upper = String(code).toUpperCase();
   return CONFIG.airlines[upper] || upper;
+}
+
+const WEEKDAYS_VI = ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'];
+
+export function getIsoWeekday(isoDate) {
+  if (!isoDate || typeof isoDate !== 'string') return null;
+  const parts = isoDate.split('-').map(Number);
+  if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return null;
+  const [y, m, d] = parts;
+  return new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+}
+
+export function formatDateWithWeekdayVi(isoDate) {
+  if (!isoDate || typeof isoDate !== 'string') return '';
+  const parts = isoDate.split('-').map(Number);
+  if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return isoDate;
+  const [y, m, d] = parts;
+  const dow = WEEKDAYS_VI[new Date(Date.UTC(y, m - 1, d)).getUTCDay()];
+  return `${dow}, ${String(d).padStart(2, '0')}/${String(m).padStart(2, '0')}/${y}`;
+}
+
+export function matchWeekendSchedule(departDate, returnDate, nights) {
+  const depDow = getIsoWeekday(departDate);
+  const retDow = getIsoWeekday(returnDate);
+  if (depDow === null || retDow === null) return null;
+
+  return (
+    CONFIG.weekend.schedules.find(
+      (s) => s.departDow === depDow && s.returnDow === retDow && s.nights === nights
+    ) || null
+  );
+}
+
+export function isAllowedOneWayDate(isoDate, direction) {
+  const dow = getIsoWeekday(isoDate);
+  if (dow === null) return false;
+  const allowed =
+    direction === 'outbound'
+      ? CONFIG.weekend.allowedOutboundDays
+      : CONFIG.weekend.allowedReturnDays;
+  return allowed.includes(dow);
 }
