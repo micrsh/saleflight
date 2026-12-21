@@ -153,6 +153,18 @@ body {
   font-size: 12px;
 }
 
+.btn-xs {
+  padding: 5px 10px;
+  font-size: 12px;
+  border-radius: 999px;
+}
+
+.btn:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+  transform: none;
+}
+
 .btn-primary {
   background: var(--primary);
   color: #fff;
@@ -214,12 +226,74 @@ body {
 
 .meta-bar {
   display: flex;
-  flex-wrap: wrap;
+  align-items: center;
   justify-content: space-between;
-  gap: 6px;
+  flex-wrap: wrap;
+  gap: 8px 10px;
   font-size: 12px;
   color: var(--text-soft);
   padding: 0 2px;
+}
+
+.meta-info {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  min-width: 0;
+  flex: 1 1 200px;
+}
+
+.btn-sync {
+  flex-shrink: 0;
+  gap: 5px;
+  font-weight: 700;
+  color: var(--primary-dark);
+  background: var(--surface);
+  border-color: var(--border);
+}
+
+@media (prefers-color-scheme: dark) {
+  .btn-sync {
+    color: var(--primary);
+  }
+}
+
+.btn-sync:hover:not(:disabled) {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+}
+
+.btn-sync .sync-icon {
+  display: inline-block;
+  font-size: 13px;
+  line-height: 1;
+}
+
+.btn-sync.is-syncing {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+  color: var(--primary-dark);
+  opacity: 1;
+}
+
+@media (prefers-color-scheme: dark) {
+  .btn-sync.is-syncing {
+    color: var(--primary);
+  }
+}
+
+.btn-sync.is-syncing .sync-icon {
+  animation: saleflight-spin 0.9s linear infinite;
+}
+
+@keyframes saleflight-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .status-pill {
@@ -1440,4 +1514,61 @@ body {
 
 .footer p {
   margin: 0;
+}
+
+/* In-app Toast */
+.app-toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(18px + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  z-index: 90;
+  width: min(calc(100vw - 28px), 440px);
+  padding: 11px 15px;
+  border-radius: 12px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+  text-align: center;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.2);
+  cursor: pointer;
+  animation: saleflight-toast-in 0.2s ease-out;
+}
+
+.app-toast.toast-success {
+  background: var(--emerald);
+  border-color: var(--emerald);
+  color: #ffffff;
+}
+
+.app-toast.toast-info {
+  background: var(--primary-dark);
+  border-color: var(--primary-dark);
+  color: #ffffff;
+}
+
+.app-toast.toast-warn {
+  background: var(--amber-soft);
+  border-color: color-mix(in srgb, var(--amber) 45%, transparent);
+  color: var(--amber);
+}
+
+.app-toast.toast-error {
+  background: var(--rose-soft);
+  border-color: color-mix(in srgb, var(--rose) 45%, transparent);
+  color: var(--rose);
+}
+
+@keyframes saleflight-toast-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 10px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
 }

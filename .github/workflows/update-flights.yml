@@ -11,6 +11,11 @@ on:
         required: false
         default: 'false'
         type: boolean
+      skip_notify:
+        description: 'Bỏ qua gửi Zalo Bot & Web Push (dùng khi người dùng đồng bộ thủ công từ app)'
+        required: false
+        default: 'false'
+        type: boolean
 
 permissions:
   contents: write
@@ -43,6 +48,7 @@ jobs:
           VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY }}
           VAPID_SUBJECT: ${{ vars.VAPID_SUBJECT || '' }}
           NOTIFY_FORCE: ${{ inputs.force_notify || 'false' }}
+          SKIP_NOTIFY: ${{ inputs.skip_notify || 'false' }}
           FIREBASE_DATABASE_URL: ${{ vars.FIREBASE_DATABASE_URL || '' }}
           FIREBASE_ROOT_PATH: ${{ vars.FIREBASE_ROOT_PATH || 'saleflight' }}
           FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}

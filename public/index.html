@@ -62,8 +62,19 @@
       </section>
 
       <div class="meta-bar">
-        <span id="lastUpdatedText">Đang tải dữ liệu...</span>
-        <span id="dataCoverageText" class="meta-muted"></span>
+        <div class="meta-info">
+          <span id="lastUpdatedText">Đang tải dữ liệu...</span>
+          <span id="dataCoverageText" class="meta-muted"></span>
+        </div>
+        <button
+          id="syncFlightsBtn"
+          class="btn btn-xs btn-ghost btn-sync"
+          type="button"
+          title="Quét và đồng bộ giá vé mới nhất ngay lập tức"
+        >
+          <span class="sync-icon" aria-hidden="true">↻</span>
+          <span id="syncBtnLabel">Đồng bộ</span>
+        </button>
       </div>
 
       <!-- Ticket Mode Switcher -->
@@ -281,6 +292,9 @@
         </div>
       </div>
     </div>
+
+    <!-- In-app Toast Notification -->
+    <div id="appToast" class="app-toast hidden" role="status" aria-live="polite"></div>
 
     <script type="module" src="./js/app.js"></script>
   </body>

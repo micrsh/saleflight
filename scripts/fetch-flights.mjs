@@ -886,6 +886,20 @@ async function updateHistory(deals, mode, { useFirebase = false } = {}) {
   return payload;
 }
 
+async function updateSyncState(patch) {
+  if (!isFirebaseWriteConfigured()) return;
+  try {
+    const existing = await rtdbGet('private/syncState', { requireAuth: true }).catch(() => null);
+    const nextState = {
+      ...(existing && typeof existing === 'object' ? existing : {}),
+      ...patch,
+    };
+    await rtdbPut('private/syncState', nextState);
+  } catch (err) {
+    console.warn(`[Saleflight] Không cập nhật được private/syncState: ${err.message}`);
+  }
+}
+
 async function main() {
   await loadEnvFile();
   const isDemo = process.argv.includes('--demo');
@@ -1017,6 +1031,12 @@ async function main() {
   if (useFirebase) {
     await writeFlightSnapshotToRtdb(snapshot);
     await updateHistory(allDeals, mode, { useFirebase: true });
+    await updateSyncState({
+      status: 'completed',
+      finishedAt: new Date().toISOString(),
+      lastUpdatedAt: snapshot.updatedAt,
+      lastError: null,
+    });
     if (String(process.env.WRITE_LOCAL_JSON || '').toLowerCase() === 'true') {
       await fs.writeFile(FLIGHTS_FILE, `${JSON.stringify(snapshot, null, 2)}\n`, 'utf8');
     }
@@ -1036,7 +1056,11 @@ async function main() {
   }
 
   // Tự động kiểm tra & gửi thông báo qua Zalo Bot + Web Push khi chạy chế độ live (hoặc khi ép NOTIFY_FORCE=true)
-  if (mode === 'live' || String(process.env.NOTIFY_FORCE || '').toLowerCase() === 'true') {
+  // Bỏ qua hoàn toàn khi đồng bộ thủ công từ app (SKIP_NOTIFY=true)
+  const skipNotify = String(process.env.SKIP_NOTIFY || '').toLowerCase() === 'true';
+  if (skipNotify) {
+    console.log('[Saleflight] Bỏ qua gửi Zalo Bot & Web Push (đồng bộ thủ công từ ứng dụng).');
+  } else if (mode === 'live' || String(process.env.NOTIFY_FORCE || '').toLowerCase() === 'true') {
     const notifyRes = await evaluateAndNotify(snapshot);
     if (notifyRes.sentChannels.length > 0) {
       const pushNote = notifyRes.webPushSentCount
@@ -1062,7 +1086,12 @@ async function main() {
   }
 }
 
-main().catch((err) => {
+main().catch(async (err) => {
   console.error('[Saleflight] Lỗi không mong đợi:', err);
+  await updateSyncState({
+    status: 'failed',
+    finishedAt: new Date().toISOString(),
+    lastError: err?.message || String(err),
+  });
   process.exitCode = 1;
 });

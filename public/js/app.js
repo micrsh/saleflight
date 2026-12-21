@@ -4,6 +4,9 @@ const DATA_URL = './data/flights.json';
 const HISTORY_URL = './data/history.json';
 const NOTIFICATIONS_URL = './data/notifications.json';
 const PUSH_SUBSCRIBE_API = '/api/push-subscribe';
+const SYNC_FLIGHTS_API = '/api/sync-flights';
+const SYNC_POLL_INTERVAL_MS = 6000;
+const SYNC_MAX_WAIT_MS = 240000;
 const STORAGE_KEY_NOTIFY_ENABLED = 'saleflight_browser_notify';
 const STORAGE_KEY_LAST_ALERTED = 'saleflight_last_alerted_best';
 const STORAGE_KEY_LAST_ALERTED_NOTIF_ID = 'saleflight_last_alerted_notif_id';
@@ -149,6 +152,15 @@ const state = {
   webPushInitialized: false,
   webPushBusy: false,
   webPushStatusMessage: '',
+  syncConfigured: true,
+  syncInitialized: false,
+  syncInProgress: false,
+  syncNextAllowedAtMs: 0,
+  syncPollTimer: null,
+  syncCooldownTimer: null,
+  syncStartedAtMs: 0,
+  syncBaselineUpdatedAt: null,
+  toastTimer: null,
   swRegistration: null,
   deferredPrompt: null,
 };
@@ -161,6 +173,9 @@ const els = {
   demoBanner: document.getElementById('demoBanner'),
   lastUpdatedText: document.getElementById('lastUpdatedText'),
   dataCoverageText: document.getElementById('dataCoverageText'),
+  syncFlightsBtn: document.getElementById('syncFlightsBtn'),
+  syncBtnLabel: document.getElementById('syncBtnLabel'),
+  appToast: document.getElementById('appToast'),
   ticketModeFilters: document.getElementById('ticketModeFilters'),
   notificationModal: document.getElementById('notificationModal'),
   closeNotifyModalBtn: document.getElementById('closeNotifyModalBtn'),
@@ -1299,6 +1314,306 @@ function setNotifyStatusHint(message) {
   els.notifyStatusHint.classList.toggle('hidden', !state.webPushStatusMessage);
 }
 
+function hideToast() {
+  if (state.toastTimer) {
+    clearTimeout(state.toastTimer);
+    state.toastTimer = null;
+  }
+  if (!els.appToast) return;
+  els.appToast.classList.add('hidden');
+}
+
+function showToast(message, { variant = 'info', durationMs = 4500 } = {}) {
+  if (!els.appToast || !message) return;
+  if (state.toastTimer) {
+    clearTimeout(state.toastTimer);
+    state.toastTimer = null;
+  }
+  els.appToast.className = `app-toast toast-${variant}`;
+  els.appToast.textContent = message;
+  if (durationMs > 0) {
+    state.toastTimer = setTimeout(() => {
+      hideToast();
+    }, durationMs);
+  }
+}
+
+function formatCooldownCompact(seconds) {
+  const sec = Math.max(1, Math.ceil(seconds));
+  if (sec >= 60) {
+    return `${Math.ceil(sec / 60)}p`;
+  }
+  return `${sec}s`;
+}
+
+function getSyncCooldownRemainingSec() {
+  if (!state.syncNextAllowedAtMs) return 0;
+  const diffMs = state.syncNextAllowedAtMs - Date.now();
+  return diffMs > 0 ? Math.ceil(diffMs / 1000) : 0;
+}
+
+function stopSyncPolling() {
+  if (state.syncPollTimer) {
+    clearInterval(state.syncPollTimer);
+    state.syncPollTimer = null;
+  }
+}
+
+function stopCooldownTicker() {
+  if (state.syncCooldownTimer) {
+    clearInterval(state.syncCooldownTimer);
+    state.syncCooldownTimer = null;
+  }
+}
+
+function startCooldownTicker() {
+  stopCooldownTicker();
+  if (state.syncInProgress || getSyncCooldownRemainingSec() <= 0) return;
+
+  state.syncCooldownTimer = setInterval(() => {
+    const remaining = getSyncCooldownRemainingSec();
+    if (remaining <= 0) {
+      state.syncNextAllowedAtMs = 0;
+      stopCooldownTicker();
+    }
+    updateSyncButtonUi();
+  }, 1000);
+}
+
+function updateSyncButtonUi() {
+  if (!els.syncFlightsBtn || !els.syncBtnLabel) return;
+
+  if (!navigator.onLine) {
+    els.syncFlightsBtn.disabled = true;
+    els.syncFlightsBtn.classList.remove('is-syncing');
+    els.syncBtnLabel.textContent = 'Ngoại tuyến';
+    els.syncFlightsBtn.title = 'Không có kết nối mạng để đồng bộ vé mới nhất';
+    return;
+  }
+
+  if (state.syncInProgress) {
+    els.syncFlightsBtn.disabled = true;
+    els.syncFlightsBtn.classList.add('is-syncing');
+    els.syncBtnLabel.textContent = 'Đang đồng bộ...';
+    els.syncFlightsBtn.title = 'Đang quét giá vé mới nhất (~1 phút)...';
+    return;
+  }
+
+  els.syncFlightsBtn.classList.remove('is-syncing');
+
+  const cooldownSec = getSyncCooldownRemainingSec();
+  if (cooldownSec > 0) {
+    els.syncFlightsBtn.disabled = true;
+    els.syncBtnLabel.textContent = `Chờ ${formatCooldownCompact(cooldownSec)}`;
+    els.syncFlightsBtn.title = `Vừa đồng bộ gần đây. Có thể đồng bộ lại sau ${formatCooldownCompact(
+      cooldownSec
+    )}.`;
+    return;
+  }
+
+  els.syncFlightsBtn.disabled = false;
+  els.syncBtnLabel.textContent = 'Đồng bộ';
+  els.syncFlightsBtn.title = 'Quét và đồng bộ giá vé mới nhất ngay lập tức';
+}
+
+function applyCooldownFromPayload(payload) {
+  if (!payload || typeof payload !== 'object') return;
+  const nextMs = payload.nextAllowedAt ? Date.parse(payload.nextAllowedAt) : NaN;
+  if (Number.isFinite(nextMs) && nextMs > Date.now()) {
+    state.syncNextAllowedAtMs = nextMs;
+    startCooldownTicker();
+    return;
+  }
+  const remSec = Number(payload.cooldownRemainingSec);
+  if (Number.isFinite(remSec) && remSec > 0) {
+    state.syncNextAllowedAtMs = Date.now() + remSec * 1000;
+    startCooldownTicker();
+  }
+}
+
+async function pollManualSyncOnce() {
+  if (!state.syncInProgress) {
+    stopSyncPolling();
+    return;
+  }
+
+  const elapsedMs = Date.now() - state.syncStartedAtMs;
+  if (elapsedMs > SYNC_MAX_WAIT_MS) {
+    stopSyncPolling();
+    state.syncInProgress = false;
+    updateSyncButtonUi();
+    startCooldownTicker();
+    showToast('Đồng bộ đang chạy nền lâu hơn dự kiến. Bạn có thể tải lại sau ít phút.', {
+      variant: 'warn',
+      durationMs: 6000,
+    });
+    return;
+  }
+
+  const [apiRes, metaData] = await Promise.all([
+    fetchJsonOrNull(`${SYNC_FLIGHTS_API}?t=${Date.now()}`),
+    USE_FIREBASE_RTDB ? fetchJsonOrNull(buildRtdbNodeUrl('meta', true)) : Promise.resolve(null),
+  ]);
+
+  const latestMetaUpdatedAt = metaData?.updatedAt || apiRes?.lastUpdatedAt || null;
+  const latestMetaMs = latestMetaUpdatedAt ? Date.parse(latestMetaUpdatedAt) : NaN;
+  const hasNewerSnapshot =
+    Boolean(latestMetaUpdatedAt) &&
+    latestMetaUpdatedAt !== state.syncBaselineUpdatedAt &&
+    (!Number.isFinite(latestMetaMs) || latestMetaMs >= state.syncStartedAtMs - 15000);
+
+  if (hasNewerSnapshot) {
+    stopSyncPolling();
+    state.syncInProgress = false;
+    applyCooldownFromPayload(apiRes);
+    await loadData(true);
+    updateSyncButtonUi();
+    startCooldownTicker();
+    showToast('✅ Đã đồng bộ vé mới nhất thành công!', { variant: 'success', durationMs: 5500 });
+    return;
+  }
+
+  if (apiRes && !apiRes.inProgress) {
+    if (apiRes.status === 'failed') {
+      stopSyncPolling();
+      state.syncInProgress = false;
+      applyCooldownFromPayload(apiRes);
+      updateSyncButtonUi();
+      startCooldownTicker();
+      showToast(`Không thể đồng bộ vé: ${apiRes.lastError || 'Workflow gặp lỗi.'}`, {
+        variant: 'error',
+        durationMs: 6500,
+      });
+      return;
+    }
+
+    if (apiRes.status === 'completed' && elapsedMs > 20000) {
+      stopSyncPolling();
+      state.syncInProgress = false;
+      applyCooldownFromPayload(apiRes);
+      await loadData(true);
+      updateSyncButtonUi();
+      startCooldownTicker();
+      showToast('✅ Đã đồng bộ vé mới nhất thành công!', { variant: 'success', durationMs: 5500 });
+    }
+  }
+}
+
+function startSyncPolling({ baselineUpdatedAt, triggeredAtMs } = {}) {
+  stopSyncPolling();
+  stopCooldownTicker();
+  state.syncInProgress = true;
+  state.syncBaselineUpdatedAt = baselineUpdatedAt ?? state.snapshot?.updatedAt ?? null;
+  state.syncStartedAtMs = triggeredAtMs || Date.now();
+  updateSyncButtonUi();
+
+  state.syncPollTimer = setInterval(() => {
+    pollManualSyncOnce().catch(() => {});
+  }, SYNC_POLL_INTERVAL_MS);
+}
+
+async function initSyncState() {
+  try {
+    const res = await fetch(SYNC_FLIGHTS_API, { cache: 'no-store' });
+    if (res.ok) {
+      const data = await res.json();
+      state.syncConfigured = Boolean(data?.configured);
+      if (data?.inProgress) {
+        const triggeredMs = data.lastTriggeredAt ? Date.parse(data.lastTriggeredAt) : Date.now();
+        startSyncPolling({
+          baselineUpdatedAt: state.snapshot?.updatedAt || data.lastUpdatedAt || null,
+          triggeredAtMs: Number.isFinite(triggeredMs) ? triggeredMs : Date.now(),
+        });
+      } else {
+        applyCooldownFromPayload(data);
+      }
+    } else {
+      state.syncConfigured = false;
+    }
+  } catch {
+    state.syncConfigured = false;
+  } finally {
+    state.syncInitialized = true;
+    updateSyncButtonUi();
+  }
+}
+
+async function handleManualSyncClick() {
+  if (!navigator.onLine) {
+    showToast('Đang mất kết nối mạng, không thể đồng bộ vé mới nhất.', { variant: 'warn' });
+    return;
+  }
+  if (state.syncInProgress) return;
+
+  const baselineUpdatedAt = state.snapshot?.updatedAt || null;
+  state.syncInProgress = true;
+  updateSyncButtonUi();
+
+  try {
+    const res = await fetch(SYNC_FLIGHTS_API, { method: 'POST' });
+    const data = await res.json().catch(() => null);
+
+    if (res.status === 202 && data?.ok) {
+      applyCooldownFromPayload(data);
+      showToast('🔄 Đang đồng bộ vé mới nhất (~1 phút), bảng giá sẽ tự cập nhật khi xong...', {
+        variant: 'info',
+        durationMs: 6000,
+      });
+      startSyncPolling({
+        baselineUpdatedAt: data.previousUpdatedAt || baselineUpdatedAt,
+        triggeredAtMs: Date.now(),
+      });
+      return;
+    }
+
+    if (res.status === 409 && data?.inProgress) {
+      showToast('🔄 Hệ thống đang đồng bộ vé, đang theo dõi để tự cập nhật bảng giá...', {
+        variant: 'info',
+        durationMs: 5000,
+      });
+      startSyncPolling({
+        baselineUpdatedAt: data.lastUpdatedAt || baselineUpdatedAt,
+        triggeredAtMs: Date.now(),
+      });
+      return;
+    }
+
+    state.syncInProgress = false;
+
+    if (res.status === 429) {
+      applyCooldownFromPayload(data);
+      updateSyncButtonUi();
+      showToast(data?.message || 'Vừa đồng bộ gần đây, vui lòng đợi thêm ít phút.', {
+        variant: 'warn',
+        durationMs: 5000,
+      });
+      return;
+    }
+
+    if (res.status === 503 || res.status === 404) {
+      updateSyncButtonUi();
+      const fallbackMsg = IS_LOCAL_DEV
+        ? 'Môi trường local dev không chạy Vercel API. Hãy chạy `npm run fetch` trong terminal để quét vé.'
+        : data?.error || 'Chưa cấu hình GITHUB_TOKEN / GITHUB_REPO trên Vercel.';
+      showToast(fallbackMsg, { variant: 'warn', durationMs: 6500 });
+      return;
+    }
+
+    updateSyncButtonUi();
+    showToast(data?.error || data?.message || `Đồng bộ thất bại (HTTP ${res.status}).`, {
+      variant: 'error',
+      durationMs: 6000,
+    });
+  } catch (err) {
+    state.syncInProgress = false;
+    updateSyncButtonUi();
+    showToast(`Không thể kết nối máy chủ đồng bộ: ${err.message}`, {
+      variant: 'error',
+      durationMs: 6000,
+    });
+  }
+}
+
 async function syncPushSubscriptionToServer(subscription) {
   const res = await fetch(PUSH_SUBSCRIBE_API, {
     method: 'POST',
@@ -1650,6 +1965,14 @@ function bindEvents() {
     }
   });
 
+  els.syncFlightsBtn?.addEventListener('click', () => {
+    handleManualSyncClick();
+  });
+
+  els.appToast?.addEventListener('click', () => {
+    hideToast();
+  });
+
   els.closeNotifyModalBtn.addEventListener('click', () => {
     closeNotificationModal();
   });
@@ -1904,9 +2227,11 @@ function bindEvents() {
 
   window.addEventListener('online', () => {
     els.offlineBadge.classList.add('hidden');
+    updateSyncButtonUi();
   });
   window.addEventListener('offline', () => {
     els.offlineBadge.classList.remove('hidden');
+    updateSyncButtonUi();
   });
   if (!navigator.onLine) {
     els.offlineBadge.classList.remove('hidden');
@@ -1939,7 +2264,10 @@ async function registerServiceWorker() {
 bindEvents();
 syncFilterControls();
 updateNotifyUi();
+updateSyncButtonUi();
 registerServiceWorker().finally(() => {
   initWebPushState();
 });
-loadData();
+loadData().finally(() => {
+  initSyncState();
+});
