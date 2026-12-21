@@ -26,8 +26,12 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '22'
+          cache: 'npm'
 
-      - name: Fetch SGN <-> BKK/DMK 2027 flights & send Zalo Bot alerts
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Fetch SGN <-> BKK/DMK 2027 flights & send Zalo Bot / Web Push alerts
         env:
           TRAVELPAYOUTS_TOKEN: ${{ secrets.TRAVELPAYOUTS_TOKEN }}
           ALERT_TARGET_PRICE_VND: ${{ vars.ALERT_TARGET_PRICE_VND || '2500000' }}
@@ -35,6 +39,9 @@ jobs:
           ZALO_BOT_TOKEN: ${{ secrets.ZALO_BOT_TOKEN }}
           ZALO_CHAT_ID: ${{ secrets.ZALO_CHAT_ID }}
           ZALO_BOT_API_BASE: ${{ vars.ZALO_BOT_API_BASE || 'https://bot-api.zaloplatforms.com' }}
+          VAPID_PUBLIC_KEY: ${{ vars.VAPID_PUBLIC_KEY || secrets.VAPID_PUBLIC_KEY }}
+          VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY }}
+          VAPID_SUBJECT: ${{ vars.VAPID_SUBJECT || '' }}
           NOTIFY_FORCE: ${{ inputs.force_notify || 'false' }}
           FIREBASE_DATABASE_URL: ${{ vars.FIREBASE_DATABASE_URL || '' }}
           FIREBASE_ROOT_PATH: ${{ vars.FIREBASE_ROOT_PATH || 'saleflight' }}

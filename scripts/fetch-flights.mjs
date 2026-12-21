@@ -1035,19 +1035,22 @@ async function main() {
     );
   }
 
-  // Tự động kiểm tra & gửi thông báo qua Zalo Bot khi chạy chế độ live (hoặc khi ép NOTIFY_FORCE=true)
+  // Tự động kiểm tra & gửi thông báo qua Zalo Bot + Web Push khi chạy chế độ live (hoặc khi ép NOTIFY_FORCE=true)
   if (mode === 'live' || String(process.env.NOTIFY_FORCE || '').toLowerCase() === 'true') {
     const notifyRes = await evaluateAndNotify(snapshot);
     if (notifyRes.sentChannels.length > 0) {
+      const pushNote = notifyRes.webPushSentCount
+        ? ` · Web Push: ${notifyRes.webPushSentCount} thiết bị`
+        : '';
       console.log(
-        `[Saleflight] Đã gửi thông báo vé rẻ nhất qua Zalo Bot (${notifyRes.reason}).`
+        `[Saleflight] Đã gửi thông báo qua [${notifyRes.sentChannels.join(', ')}]${pushNote} (${notifyRes.reason}).`
       );
     } else if (notifyRes.skippedReason) {
       console.log(`[Saleflight] Thông báo: ${notifyRes.skippedReason}`);
     }
     if (notifyRes.errors?.length > 0) {
       for (const errMsg of notifyRes.errors) {
-        console.warn(`[Saleflight] Lỗi gửi thông báo Zalo Bot: ${errMsg}`);
+        console.warn(`[Saleflight] Lỗi gửi thông báo: ${errMsg}`);
       }
     }
   }

@@ -1,11 +1,13 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import * as webpush from 'web-push';
 import { CONFIG, formatDateWithWeekdayVi, matchWeekendSchedule } from './config.mjs';
 import {
   isFirebaseConfigured,
   isFirebaseWriteConfigured,
   readFlightSnapshotFromRtdb,
+  rtdbDelete,
   rtdbGet,
   rtdbPut,
 } from './firebase-rtdb.mjs';
@@ -541,10 +543,133 @@ export async function fetchZaloChatIdsFromUpdates() {
   return { raw: data, chats: Array.from(found.values()) };
 }
 
+export function isWebPushConfigured() {
+  const pub = (process.env.VAPID_PUBLIC_KEY || '').trim();
+  const priv = (process.env.VAPID_PRIVATE_KEY || '').trim();
+  return Boolean(pub && priv && isFirebaseWriteConfigured());
+}
+
+function getVapidSubject() {
+  const custom = (process.env.VAPID_SUBJECT || '').trim();
+  if (custom) return custom;
+  const appUrl = getAppUrl();
+  if (appUrl && /^https:\/\//i.test(appUrl)) return appUrl;
+  return 'mailto:saleflight@example.com';
+}
+
+export function buildWebPushPayload(evalResult, snapshot) {
+  const demoTag = snapshot.mode === 'demo' ? ' [DEMO]' : '';
+  const best = evalResult.bestDeal;
+  const updatedAtLabel = formatDateTimeVi(snapshot.updatedAt);
+
+  if (evalResult.triggerType === 'cron_update') {
+    const title = `🔄 Saleflight${demoTag} — Đã cập nhật giá mới nhất`;
+    const body = best
+      ? `Rẻ nhất: ${formatVnd(evalResult.bestPrice)} (${best.airlineName}) · Đi ${formatDateWithWeekdayVi(
+          best.departDate
+        )}\nCập nhật lúc ${updatedAtLabel}`
+      : `Hệ thống đã cập nhật giá lúc ${updatedAtLabel}. Nhấn để mở app kiểm tra.`;
+
+    return {
+      title,
+      body,
+      url: '/?openNotifications=1',
+      tag: `saleflight-cron-${Date.now()}`,
+      type: 'cron_update',
+    };
+  }
+
+  const title = best
+    ? `🔥 Saleflight${demoTag}: ${formatVnd(evalResult.bestPrice)} (${best.airlineName})`
+    : `✈️ Saleflight${demoTag} — ${evalResult.reason}`;
+  const body = best
+    ? `${evalResult.reason}\nĐi ${formatDateWithWeekdayVi(best.departDate)}${
+        best.departTime ? ` ${best.departTime}` : ''
+      } · Về ${formatDateWithWeekdayVi(best.returnDate)}${best.returnTime ? ` ${best.returnTime}` : ''}`
+    : evalResult.reason;
+
+  return {
+    title,
+    body,
+    url: '/?openNotifications=1',
+    tag: `saleflight-deal-${Date.now()}`,
+    type: evalResult.triggerType || 'deal_alert',
+  };
+}
+
+async function sendWebPushToAll(payload) {
+  const pub = (process.env.VAPID_PUBLIC_KEY || '').trim();
+  const priv = (process.env.VAPID_PRIVATE_KEY || '').trim();
+  if (!pub || !priv || !isFirebaseWriteConfigured()) {
+    return { configured: false, total: 0, sent: 0, removed: 0, errors: [] };
+  }
+
+  webpush.setVapidDetails(getVapidSubject(), pub, priv);
+
+  const rawSubs = await rtdbGet('private/pushSubscriptions', { requireAuth: true }).catch(() => null);
+  if (!rawSubs || typeof rawSubs !== 'object') {
+    return { configured: true, total: 0, sent: 0, removed: 0, errors: [] };
+  }
+
+  const entries = Object.entries(rawSubs).filter(
+    ([, item]) => item && typeof item === 'object' && item.endpoint && item.keys?.p256dh && item.keys?.auth
+  );
+
+  if (entries.length === 0) {
+    return { configured: true, total: 0, sent: 0, removed: 0, errors: [] };
+  }
+
+  const payloadJson = JSON.stringify(payload);
+  let sent = 0;
+  let removed = 0;
+  const errors = [];
+
+  await Promise.all(
+    entries.map(async ([subId, item]) => {
+      const subscription = {
+        endpoint: item.endpoint,
+        expirationTime: item.expirationTime ?? null,
+        keys: {
+          p256dh: item.keys.p256dh,
+          auth: item.keys.auth,
+        },
+      };
+
+      try {
+        await webpush.sendNotification(subscription, payloadJson, {
+          TTL: 86400,
+          urgency: 'high',
+        });
+        sent += 1;
+      } catch (err) {
+        const statusCode = Number(err?.statusCode);
+        if (statusCode === 404 || statusCode === 410) {
+          // Subscription đã hết hạn hoặc người dùng đã tắt/gỡ PWA -> tự dọn khỏi Firebase
+          await rtdbDelete(`private/pushSubscriptions/${subId}`).catch(() => {});
+          removed += 1;
+        } else {
+          errors.push(`sub=${subId}: HTTP ${statusCode || 'ERR'} - ${err.message}`);
+        }
+      }
+    })
+  );
+
+  return {
+    configured: true,
+    total: entries.length,
+    sent,
+    removed,
+    errors,
+  };
+}
+
 export function getConfiguredChannels() {
+  const channels = [];
   const token = (process.env.ZALO_BOT_TOKEN || '').trim();
   const chatIds = getZaloChatIds();
-  return token && chatIds.length > 0 ? ['zalo'] : [];
+  if (token && chatIds.length > 0) channels.push('zalo');
+  if (isWebPushConfigured()) channels.push('web_push');
+  return channels;
 }
 
 async function appendNotificationFeed({
@@ -553,6 +678,8 @@ async function appendNotificationFeed({
   zaloConfigured,
   zaloStatus,
   zaloError,
+  webPushStatus,
+  webPushSentCount,
   messageText,
 }) {
   const feed = await readNotificationFeed();
@@ -560,8 +687,8 @@ async function appendNotificationFeed({
   const bestIdPart = evalResult.bestDeal?.id || 'cron';
   const isCronUpdate = evalResult.triggerType === 'cron_update';
   const dedupeKey = isCronUpdate
-    ? `${evalResult.triggerType}|${snapshot.updatedAt || nowIso}|${zaloStatus}`
-    : `${evalResult.triggerType}|${bestIdPart}|${evalResult.bestPrice ?? 'na'}|${zaloStatus}`;
+    ? `${evalResult.triggerType}|${snapshot.updatedAt || nowIso}|${zaloStatus}|${webPushStatus}`
+    : `${evalResult.triggerType}|${bestIdPart}|${evalResult.bestPrice ?? 'na'}|${zaloStatus}|${webPushStatus}`;
 
   const entry = {
     id: `notif_${Date.now()}_${bestIdPart.slice(0, 24)}`,
@@ -576,6 +703,8 @@ async function appendNotificationFeed({
     mode: snapshot.mode || 'live',
     zaloStatus, // 'sent' | 'not_configured' | 'failed'
     zaloError: zaloError || null,
+    webPushStatus: webPushStatus || 'not_configured', // 'sent' | 'no_subscribers' | 'not_configured' | 'failed'
+    webPushSentCount: Number(webPushSentCount || 0),
     deals: (evalResult.featuredDeals || []).map(serializeDealForFeed),
   };
 
@@ -620,6 +749,7 @@ export async function evaluateAndNotify(snapshot, options = {}) {
 
   const channels = getConfiguredChannels();
   const zaloConfigured = channels.includes('zalo');
+  const webPushConfigured = channels.includes('web_push');
   const alertState = await readAlertState();
   const evalResult = evaluateTrigger(snapshot, alertState, { force });
 
@@ -645,6 +775,7 @@ export async function evaluateAndNotify(snapshot, options = {}) {
   }
 
   const zaloMessage = buildZaloMessage(evalResult, snapshot);
+  const webPushPayload = buildWebPushPayload(evalResult, snapshot);
 
   if (dryRun) {
     return {
@@ -653,6 +784,7 @@ export async function evaluateAndNotify(snapshot, options = {}) {
       sentChannels: [],
       errors: [],
       previewZalo: zaloMessage,
+      previewWebPush: webPushPayload,
       dryRun: true,
     };
   }
@@ -661,6 +793,8 @@ export async function evaluateAndNotify(snapshot, options = {}) {
   const errors = [];
   let zaloStatus = 'not_configured';
   let zaloError = null;
+  let webPushStatus = 'not_configured';
+  let webPushSentCount = 0;
 
   if (zaloConfigured) {
     try {
@@ -676,22 +810,45 @@ export async function evaluateAndNotify(snapshot, options = {}) {
     }
   }
 
-  // Chỉ ghi nhận vào lịch sử thông báo trên PWA khi Zalo Bot thực sự đã gửi thành công
-  if (zaloStatus === 'sent' && (snapshot.mode === 'live' || force)) {
+  if (webPushConfigured) {
+    try {
+      const pushRes = await sendWebPushToAll(webPushPayload);
+      webPushSentCount = pushRes.sent;
+      if (pushRes.sent > 0) {
+        sentChannels.push('web_push');
+        webPushStatus = 'sent';
+      } else if (pushRes.total === 0) {
+        webPushStatus = 'no_subscribers';
+      } else {
+        webPushStatus = 'failed';
+      }
+      for (const pushErr of pushRes.errors) {
+        errors.push(`web_push: ${pushErr}`);
+      }
+    } catch (err) {
+      webPushStatus = 'failed';
+      errors.push(`web_push: ${err.message}`);
+    }
+  }
+
+  // Ghi nhận vào lịch sử thông báo trên PWA khi ít nhất 1 kênh (Zalo Bot hoặc Web Push) gửi thành công
+  if (sentChannels.length > 0 && (snapshot.mode === 'live' || force)) {
     await appendNotificationFeed({
       evalResult,
       snapshot,
       zaloConfigured,
       zaloStatus,
       zaloError,
+      webPushStatus,
+      webPushSentCount,
       messageText: zaloMessage,
     });
   }
 
-  // Chỉ cập nhật alert-state.json khi là thông báo deal HOT ở chế độ live và đã gửi Zalo Bot thành công
+  // Chỉ cập nhật alert-state.json khi là thông báo deal HOT ở chế độ live và đã gửi thành công
   // (không ghi đè mốc kỷ lục giá đáy khi chỉ gửi thông báo hoàn tất cron job)
   if (
-    sentChannels.includes('zalo') &&
+    sentChannels.length > 0 &&
     snapshot.mode === 'live' &&
     evalResult.isDealAlert &&
     evalResult.bestDeal
@@ -717,14 +874,19 @@ export async function evaluateAndNotify(snapshot, options = {}) {
     });
   }
 
-  const skippedReason = !zaloConfigured
-    ? 'Đã ghi nhận thông báo cho PWA nhưng chưa cấu hình Zalo Bot (ZALO_BOT_TOKEN & ZALO_CHAT_ID).'
-    : null;
+  const skippedReason =
+    channels.length === 0
+      ? 'Chưa cấu hình kênh thông báo nào (Zalo Bot hoặc Web Push VAPID).'
+      : sentChannels.length === 0 && webPushStatus === 'no_subscribers' && !zaloConfigured
+        ? 'Chưa có thiết bị nào đăng ký nhận Web Push.'
+        : null;
 
   return {
     ...evalResult,
     configuredChannels: channels,
     sentChannels,
+    webPushStatus,
+    webPushSentCount,
     skippedReason,
     errors,
   };
@@ -782,13 +944,21 @@ if (isMain) {
             '\n--------------------------------------------'
         );
       }
+      if (res.previewWebPush) {
+        console.log(
+          '\n--- NỘI DUNG WEB PUSH PWA XEM TRƯỚC ---\n' +
+            JSON.stringify(res.previewWebPush, null, 2) +
+            '\n---------------------------------------'
+        );
+      }
       return;
     }
 
     if (res.sentChannels.length > 0) {
-      console.log(`[Zalo Notify] Đã gửi thông báo qua Zalo Bot (${res.reason}).`);
+      const pushNote = res.webPushSentCount ? ` (Web Push: ${res.webPushSentCount} thiết bị)` : '';
+      console.log(`[Notify] Đã gửi thông báo qua [${res.sentChannels.join(', ')}]${pushNote} (${res.reason}).`);
     } else {
-      console.log(`[Zalo Notify] Chưa gửi Zalo Bot: ${res.skippedReason || 'Không thành công.'}`);
+      console.log(`[Notify] Chưa gửi thông báo: ${res.skippedReason || 'Không thành công.'}`);
     }
     if (res.errors.length > 0) {
       for (const e of res.errors) console.error(`[Zalo Notify Error] ${e}`);

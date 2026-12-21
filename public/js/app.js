@@ -3,8 +3,10 @@ import { FIREBASE_DATABASE_URL, FIREBASE_ROOT_PATH } from './data-config.js';
 const DATA_URL = './data/flights.json';
 const HISTORY_URL = './data/history.json';
 const NOTIFICATIONS_URL = './data/notifications.json';
+const PUSH_SUBSCRIBE_API = '/api/push-subscribe';
 const STORAGE_KEY_NOTIFY_ENABLED = 'saleflight_browser_notify';
 const STORAGE_KEY_LAST_ALERTED = 'saleflight_last_alerted_best';
+const STORAGE_KEY_LAST_ALERTED_NOTIF_ID = 'saleflight_last_alerted_notif_id';
 const STORAGE_KEY_READ_NOTIFS = 'saleflight_read_notifications_v1';
 const STORAGE_KEY_DEV_TEST_NOTIFY = 'saleflight_dev_test_notify';
 
@@ -141,6 +143,12 @@ const state = {
   airline: 'ALL',
   sort: 'price',
   browserNotifyEnabled: localStorage.getItem(STORAGE_KEY_NOTIFY_ENABLED) === '1',
+  webPushServerConfigured: false,
+  vapidPublicKey: null,
+  webPushSubscribed: false,
+  webPushInitialized: false,
+  webPushBusy: false,
+  webPushStatusMessage: '',
   swRegistration: null,
   deferredPrompt: null,
 };
@@ -167,6 +175,7 @@ const els = {
   builderSummary: document.getElementById('builderSummary'),
   enableNotifyBtn: document.getElementById('enableNotifyBtn'),
   testNotifyBtn: document.getElementById('testNotifyBtn'),
+  notifyStatusHint: document.getElementById('notifyStatusHint'),
   monthSection: document.getElementById('monthSection'),
   monthGridSub: document.getElementById('monthGridSub'),
   monthGrid: document.getElementById('monthGrid'),
@@ -1112,7 +1121,7 @@ function getZaloSentNotifications() {
     : [];
 
   return serverItems
-    .filter((item) => item && item.zaloStatus === 'sent')
+    .filter((item) => item && (item.zaloStatus === 'sent' || item.webPushStatus === 'sent'))
     .map((item) => ({
       id: item.id,
       type: item.type || 'first_milestone',
@@ -1265,7 +1274,104 @@ function syncFilterControls() {
   els.sortSelect.value = state.sort;
 }
 
+function isIosBrowserWithoutStandalone() {
+  const isIos = /iPhone|iPad|iPod/i.test(navigator.userAgent || '');
+  const isStandalone =
+    window.matchMedia?.('(display-mode: standalone)')?.matches || window.navigator?.standalone === true;
+  return isIos && !isStandalone;
+}
+
+function urlBase64ToUint8Array(base64String) {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replaceAll('-', '+').replaceAll('_', '/');
+  const rawData = window.atob(base64);
+  const outputArray = new Uint8Array(rawData.length);
+  for (let i = 0; i < rawData.length; i++) {
+    outputArray[i] = rawData.charCodeAt(i);
+  }
+  return outputArray;
+}
+
+function setNotifyStatusHint(message) {
+  state.webPushStatusMessage = message || '';
+  if (!els.notifyStatusHint) return;
+  els.notifyStatusHint.textContent = state.webPushStatusMessage;
+  els.notifyStatusHint.classList.toggle('hidden', !state.webPushStatusMessage);
+}
+
+async function syncPushSubscriptionToServer(subscription) {
+  const res = await fetch(PUSH_SUBSCRIBE_API, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ subscription: subscription.toJSON() }),
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !data?.ok) {
+    throw new Error(data?.error || `HTTP ${res.status}`);
+  }
+  return data;
+}
+
+async function removePushSubscriptionFromServer(endpoint) {
+  await fetch(PUSH_SUBSCRIBE_API, {
+    method: 'DELETE',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ endpoint }),
+  }).catch(() => {});
+}
+
+async function initWebPushState() {
+  try {
+    const res = await fetch(PUSH_SUBSCRIBE_API, { cache: 'no-store' });
+    if (res.ok) {
+      const cfg = await res.json();
+      state.webPushServerConfigured = Boolean(cfg?.configured && cfg?.publicKey);
+      state.vapidPublicKey = cfg?.publicKey || null;
+    }
+  } catch {
+    // Local dev server không có Vercel API route /api/push-subscribe
+  }
+
+  if ('serviceWorker' in navigator && 'PushManager' in window) {
+    try {
+      const reg = state.swRegistration || (await navigator.serviceWorker.ready);
+      state.swRegistration = reg;
+      const existingSub = await reg.pushManager.getSubscription();
+      if (existingSub && Notification.permission === 'granted') {
+        state.webPushSubscribed = true;
+        state.browserNotifyEnabled = true;
+        localStorage.setItem(STORAGE_KEY_NOTIFY_ENABLED, '1');
+        if (state.webPushServerConfigured) {
+          syncPushSubscriptionToServer(existingSub).catch(() => {});
+        }
+      } else {
+        state.webPushSubscribed = false;
+      }
+    } catch {
+      state.webPushSubscribed = false;
+    }
+  }
+
+  state.webPushInitialized = true;
+  updateNotifyUi();
+  if (state.snapshot) {
+    checkAndTriggerBrowserAlert();
+  }
+}
+
 function updateNotifyUi() {
+  if (isIosBrowserWithoutStandalone()) {
+    els.enableNotifyBtn.textContent = '📲 Cần cài PWA ra Màn hình chính';
+    els.enableNotifyBtn.disabled = true;
+    els.enableNotifyBtn.classList.remove('btn-primary');
+    els.enableNotifyBtn.classList.add('btn-ghost');
+    els.testNotifyBtn?.classList.add('hidden');
+    setNotifyStatusHint(
+      'Trên iPhone/iPad: bấm biểu tượng Chia sẻ → "Thêm vào Màn hình chính", rồi mở app từ màn hình chính để bật thông báo đẩy.'
+    );
+    return;
+  }
+
   if (!('Notification' in window)) {
     els.enableNotifyBtn.textContent = '🔕 Trình duyệt không hỗ trợ thông báo';
     els.enableNotifyBtn.disabled = true;
@@ -1273,30 +1379,60 @@ function updateNotifyUi() {
     return;
   }
 
+  els.enableNotifyBtn.disabled = state.webPushBusy;
   const granted = Notification.permission === 'granted';
   const denied = Notification.permission === 'denied';
-  const active = granted && state.browserNotifyEnabled;
+  const pushActive = granted && state.webPushSubscribed;
+  const localActive = granted && state.browserNotifyEnabled;
 
   if (denied) {
     els.enableNotifyBtn.textContent = '🔕 Đã chặn quyền thông báo';
     els.enableNotifyBtn.classList.remove('btn-primary');
     els.enableNotifyBtn.classList.add('btn-ghost');
     els.testNotifyBtn?.classList.add('hidden');
+    setNotifyStatusHint('Hãy mở Cài đặt trình duyệt/điện thoại và cho phép thông báo cho Saleflight.');
     return;
   }
 
-  if (active) {
-    els.enableNotifyBtn.textContent = '🔔 Đang bật thông báo trình duyệt';
+  if (state.webPushBusy) {
+    els.enableNotifyBtn.textContent = '⏳ Đang cập nhật...';
+    return;
+  }
+
+  if (pushActive) {
+    els.enableNotifyBtn.textContent = '🔔 Đang bật thông báo đẩy';
     els.enableNotifyBtn.classList.add('btn-primary');
     els.enableNotifyBtn.classList.remove('btn-ghost');
+    setNotifyStatusHint('Điện thoại sẽ nhận thông báo ngay cả khi đóng app sau mỗi lần cron job cập nhật.');
+    if (els.testNotifyBtn) {
+      els.testNotifyBtn.classList.toggle('hidden', !TEST_NOTIFY_ENABLED);
+    }
+  } else if (localActive) {
+    els.enableNotifyBtn.textContent = state.webPushServerConfigured
+      ? '🔔 Bật thông báo đẩy (chạy nền)'
+      : '🔔 Đang bật thông báo khi mở app';
+    els.enableNotifyBtn.classList.toggle('btn-primary', !state.webPushServerConfigured);
+    els.enableNotifyBtn.classList.toggle('btn-ghost', state.webPushServerConfigured);
+    setNotifyStatusHint(
+      state.webPushServerConfigured
+        ? 'Bấm lại nút trên để đăng ký nhận thông báo đẩy kể cả khi đóng app.'
+        : 'Server chưa cấu hình VAPID Web Push nên tạm dùng thông báo khi mở app.'
+    );
     if (els.testNotifyBtn) {
       els.testNotifyBtn.classList.toggle('hidden', !TEST_NOTIFY_ENABLED);
     }
   } else {
-    els.enableNotifyBtn.textContent = '🔔 Bật thông báo trình duyệt';
+    els.enableNotifyBtn.textContent = '🔔 Bật thông báo đẩy';
     els.enableNotifyBtn.classList.remove('btn-primary');
     els.enableNotifyBtn.classList.add('btn-ghost');
     els.testNotifyBtn?.classList.add('hidden');
+    if (!state.webPushStatusMessage) {
+      setNotifyStatusHint(
+        state.webPushServerConfigured
+          ? 'Bật để điện thoại nhận thông báo ngay khi cron job cập nhật giá mới nhất.'
+          : ''
+      );
+    }
   }
 }
 
@@ -1328,6 +1464,30 @@ async function showBrowserNotification(title, body, url = '/') {
 async function checkAndTriggerBrowserAlert({ isTest = false } = {}) {
   if (!('Notification' in window) || Notification.permission !== 'granted') return;
   if (!isTest && !state.browserNotifyEnabled) return;
+  // Khi đã bật Web Push thật, thiết bị đã nhận thông báo từ server nên không bắn lặp lại khi mở app
+  if (!isTest && state.webPushSubscribed) return;
+
+  if (!isTest) {
+    const latestNotif = getZaloSentNotifications()[0];
+    if (latestNotif) {
+      const lastNotifId = localStorage.getItem(STORAGE_KEY_LAST_ALERTED_NOTIF_ID);
+      if (lastNotifId === latestNotif.id) return;
+
+      const title =
+        latestNotif.type === 'cron_update'
+          ? '🔄 Saleflight — Đã cập nhật giá mới nhất'
+          : '🔥 Saleflight — Có thông báo vé rẻ mới!';
+      const body = String(latestNotif.messageText || '')
+        .split('\n')
+        .slice(1, 4)
+        .join('\n')
+        .trim();
+
+      await showBrowserNotification(title, body || 'Mở app để kiểm tra giá mới nhất.', '/?openNotifications=1');
+      localStorage.setItem(STORAGE_KEY_LAST_ALERTED_NOTIF_ID, latestNotif.id);
+      return;
+    }
+  }
 
   const weekendDeals = (state.snapshot?.deals || []).filter((d) =>
     Boolean(getDealWeekendSchedule(d))
@@ -1470,7 +1630,9 @@ async function loadData(forceNetwork = false) {
     if (state.ticketMode === 'oneway' && USE_FIREBASE_RTDB && !state.oneWayLoaded) {
       ensureOneWayLoaded(forceNetwork);
     }
-    checkAndTriggerBrowserAlert();
+    if (state.webPushInitialized) {
+      checkAndTriggerBrowserAlert();
+    }
   } catch (err) {
     els.heroSection.innerHTML = `
       <div class="hero-top"><span class="hero-kicker">Không tải được dữ liệu</span></div>
@@ -1599,25 +1761,76 @@ function bindEvents() {
   });
 
   els.enableNotifyBtn.addEventListener('click', async () => {
-    if (!('Notification' in window)) return;
+    if (!('Notification' in window) || state.webPushBusy || isIosBrowserWithoutStandalone()) return;
 
-    if (Notification.permission === 'granted') {
-      state.browserNotifyEnabled = !state.browserNotifyEnabled;
-      localStorage.setItem(STORAGE_KEY_NOTIFY_ENABLED, state.browserNotifyEnabled ? '1' : '0');
-      updateNotifyUi();
-      if (state.browserNotifyEnabled) {
-        checkAndTriggerBrowserAlert({ isTest: false });
+    state.webPushBusy = true;
+    setNotifyStatusHint('');
+    updateNotifyUi();
+
+    try {
+      const canUseWebPush =
+        state.webPushServerConfigured &&
+        Boolean(state.vapidPublicKey) &&
+        'serviceWorker' in navigator &&
+        'PushManager' in window;
+
+      // Trường hợp đang bật -> tắt thông báo (hủy đăng ký Web Push nếu có)
+      const isTurningOff =
+        Notification.permission === 'granted' &&
+        (state.webPushSubscribed || (!canUseWebPush && state.browserNotifyEnabled));
+
+      if (isTurningOff) {
+        if ('serviceWorker' in navigator && 'PushManager' in window) {
+          const reg = state.swRegistration || (await navigator.serviceWorker.ready);
+          const existingSub = await reg.pushManager.getSubscription();
+          if (existingSub) {
+            await removePushSubscriptionFromServer(existingSub.endpoint);
+            await existingSub.unsubscribe().catch(() => {});
+          }
+        }
+        state.webPushSubscribed = false;
+        state.browserNotifyEnabled = false;
+        localStorage.setItem(STORAGE_KEY_NOTIFY_ENABLED, '0');
+        setNotifyStatusHint('Đã tắt thông báo đẩy trên thiết bị này.');
+        return;
       }
-      return;
-    }
 
-    const permission = await Notification.requestPermission();
-    if (permission === 'granted') {
+      // Trường hợp bật -> xin quyền Notification
+      const permission =
+        Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
+      if (permission !== 'granted') {
+        return;
+      }
+
       state.browserNotifyEnabled = true;
       localStorage.setItem(STORAGE_KEY_NOTIFY_ENABLED, '1');
-      updateNotifyUi();
-      checkAndTriggerBrowserAlert({ isTest: false });
-    } else {
+
+      if (canUseWebPush) {
+        const reg = state.swRegistration || (await navigator.serviceWorker.ready);
+        state.swRegistration = reg;
+
+        let sub = await reg.pushManager.getSubscription();
+        if (!sub) {
+          sub = await reg.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey: urlBase64ToUint8Array(state.vapidPublicKey),
+          });
+        }
+
+        await syncPushSubscriptionToServer(sub);
+        state.webPushSubscribed = true;
+        await showBrowserNotification(
+          '✅ Đã bật thông báo đẩy Saleflight',
+          'Điện thoại sẽ tự nhận thông báo mỗi khi cron job cập nhật giá mới nhất.',
+          '/?openNotifications=1'
+        );
+      } else {
+        checkAndTriggerBrowserAlert({ isTest: false });
+      }
+    } catch (err) {
+      setNotifyStatusHint(`Không thể bật thông báo đẩy: ${err.message}`);
+    } finally {
+      state.webPushBusy = false;
       updateNotifyUi();
     }
   });
@@ -1726,5 +1939,7 @@ async function registerServiceWorker() {
 bindEvents();
 syncFilterControls();
 updateNotifyUi();
-registerServiceWorker();
+registerServiceWorker().finally(() => {
+  initWebPushState();
+});
 loadData();

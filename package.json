@@ -11,10 +11,14 @@
     "notify:preview": "node scripts/notify.mjs --dry-run --test",
     "notify:test": "node scripts/notify.mjs --test",
     "notify:zalo-id": "node scripts/notify.mjs --get-chat-id",
+    "push:vapid": "node -e \"import('web-push').then((m) => console.log(JSON.stringify(m.generateVAPIDKeys(), null, 2)))\"",
     "firebase:migrate": "node scripts/firebase-rtdb.mjs --migrate",
     "build": "node -e \"console.log('Static PWA ready in public/')\""
   },
   "engines": {
     "node": ">=20.0.0"
+  },
+  "dependencies": {
+    "web-push": "^4.0.0"
   }
 }

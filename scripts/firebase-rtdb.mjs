@@ -227,6 +227,10 @@ export async function rtdbPut(subPath, payload) {
   return rtdbRequest('PUT', subPath, { body: payload, requireAuth: true });
 }
 
+export async function rtdbDelete(subPath) {
+  return rtdbRequest('DELETE', subPath, { requireAuth: true });
+}
+
 export async function writeFlightSnapshotToRtdb(snapshot) {
   const { deals = [], oneWay = { outbound: [], return: [] }, ...meta } = snapshot;
 
