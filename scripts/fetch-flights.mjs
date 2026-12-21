@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   CONFIG,
+  getAirlineBookingUrl,
   getAirlineName,
   getIsoWeekday,
   isAllowedOneWayDate,
@@ -25,7 +26,6 @@ const FLIGHTS_FILE = path.join(DATA_DIR, 'flights.json');
 const HISTORY_FILE = path.join(DATA_DIR, 'history.json');
 
 const TRAVELPAYOUTS_ENDPOINT = 'https://api.travelpayouts.com/aviasales/v3/prices_for_dates';
-const SERPAPI_ENDPOINT = 'https://serpapi.com/search.json';
 
 async function loadEnvFile() {
   const envPath = path.join(ROOT_DIR, '.env');
@@ -111,33 +111,35 @@ function isWithinWindow(minutes, windowCfg) {
   return minutes >= windowCfg.startMinutes && minutes <= windowCfg.endMinutes;
 }
 
-function buildGoogleFlightsRoundtripUrl(origin, dest, departDate, returnDate) {
-  const q = encodeURIComponent(
-    `Flights from ${origin} to ${dest} on ${departDate} through ${returnDate}`
-  );
-  return `https://www.google.com/travel/flights?q=${q}&curr=VND&hl=vi`;
+/**
+ * Kiểm tra vé khứ hồi Travelpayouts (one_way=false) có thực sự cùng hãng & cùng sân bay 2 chiều không.
+ * Travelpayouts đôi khi tự ghép đi Vietjet/Vietravel (BKK) + về AirAsia (DMK) nhưng chỉ trả về 1 mã hãng chiều đi,
+ * khiến giờ bay chiều về không khớp với hãng hiển thị.
+ */
+function isConsistentRoundtripRaw(raw, originAirport, destAirport, airlineCode) {
+  const link = typeof raw?.link === 'string' ? raw.link : '';
+  if (!link) return true;
+  const match = link.match(/[?&]t=([A-Z0-9]{2})\d+([A-Z]{6,})\d+([A-Z]{6,})/);
+  if (!match) return true;
+  const [, linkAirline, outRoute, retRoute] = match;
+  if (airlineCode && linkAirline !== airlineCode) return false;
+  if (!outRoute.startsWith(originAirport) || !outRoute.endsWith(destAirport)) return false;
+  if (!retRoute.startsWith(destAirport) || !retRoute.endsWith(originAirport)) return false;
+  return true;
 }
 
-function buildGoogleFlightsOneWayUrl(origin, dest, date) {
-  const q = encodeURIComponent(`One way flights from ${origin} to ${dest} on ${date}`);
-  return `https://www.google.com/travel/flights?q=${q}&curr=VND&hl=vi`;
-}
-
-function buildSkyscannerRoundtripUrl(origin, dest, departDate, returnDate) {
-  const dep = departDate.replaceAll('-', '').slice(2);
-  const ret = returnDate.replaceAll('-', '').slice(2);
-  return `https://www.skyscanner.com.vn/transport/flights/${origin.toLowerCase()}/${dest.toLowerCase()}/${dep}/${ret}/?adultsv2=1&cabinclass=economy&rtn=1&currency=VND`;
-}
-
-function buildSkyscannerOneWayUrl(origin, dest, date) {
-  const dep = date.replaceAll('-', '').slice(2);
-  return `https://www.skyscanner.com.vn/transport/flights/${origin.toLowerCase()}/${dest.toLowerCase()}/${dep}/?adultsv2=1&cabinclass=economy&rtn=0&currency=VND`;
-}
-
-function normalizeAviasalesLink(rawLink) {
-  if (!rawLink) return null;
-  if (rawLink.startsWith('http://') || rawLink.startsWith('https://')) return rawLink;
-  return `https://www.aviasales.com${rawLink.startsWith('/') ? '' : '/'}${rawLink}`;
+/**
+ * Kiểm tra vé 1 chiều Travelpayouts có đúng hãng & sân bay đầu/cuối không (loại bỏ vé nối chuyến trộn khác hãng).
+ */
+function isConsistentOneWayRaw(raw, originAirport, destAirport, airlineCode) {
+  const link = typeof raw?.link === 'string' ? raw.link : '';
+  if (!link) return true;
+  const match = link.match(/[?&]t=([A-Z0-9]{2})\d+([A-Z]{6,})/);
+  if (!match) return true;
+  const [, linkAirline, route] = match;
+  if (airlineCode && linkAirline !== airlineCode) return false;
+  if (!route.startsWith(originAirport) || !route.endsWith(destAirport)) return false;
+  return true;
 }
 
 function enrichRoundtripDeal(raw) {
@@ -162,6 +164,12 @@ function enrichRoundtripDeal(raw) {
   if (!Number.isFinite(priceVnd) || priceVnd <= 0) return null;
 
   const airlineCode = String(raw.airline || '').toUpperCase();
+  if (!isConsistentRoundtripRaw(raw, originAirport, destAirport, airlineCode)) {
+    return null;
+  }
+
+  const airlineName = getAirlineName(airlineCode);
+  const airlineBookingUrl = getAirlineBookingUrl(airlineCode, airlineName);
   const isPreferredDuration = CONFIG.preferredNights.includes(nights);
   const isPreferredOutbound = isWithinWindow(depart.minutes, CONFIG.outboundWindow);
   const isPreferredReturn = isWithinWindow(ret.minutes, CONFIG.returnWindow);
@@ -207,8 +215,7 @@ function enrichRoundtripDeal(raw) {
     priceVnd,
     airlineCode,
     airlineCodes: airlineCode ? [airlineCode] : [],
-    airlineName: getAirlineName(airlineCode),
-    flightNumber: raw.flight_number ? `${airlineCode}${raw.flight_number}` : null,
+    airlineName,
     transfers,
     returnTransfers,
     isDirect,
@@ -220,13 +227,10 @@ function enrichRoundtripDeal(raw) {
     isIdealTime,
     source: raw.source || 'travelpayouts',
     links: {
-      googleFlights: buildGoogleFlightsRoundtripUrl(originAirport, destAirport, depart.date, ret.date),
-      skyscanner: buildSkyscannerRoundtripUrl(originAirport, destAirport, depart.date, ret.date),
-      aviasales: normalizeAviasalesLink(raw.link),
+      airline: airlineBookingUrl,
     },
     outboundLeg: null,
     returnLeg: null,
-    liveVerification: raw.liveVerification || null,
   };
 }
 
@@ -253,6 +257,12 @@ function enrichOneWayLeg(raw, direction) {
   if (!Number.isFinite(priceVnd) || priceVnd <= 0) return null;
 
   const airlineCode = String(raw.airline || '').toUpperCase();
+  if (!isConsistentOneWayRaw(raw, originAirport, destAirport, airlineCode)) {
+    return null;
+  }
+
+  const airlineName = getAirlineName(airlineCode);
+  const airlineBookingUrl = getAirlineBookingUrl(airlineCode, airlineName);
   const windowCfg = direction === 'outbound' ? CONFIG.outboundWindow : CONFIG.returnWindow;
   const isPreferredTime = isWithinWindow(dep.minutes, windowCfg);
   const isDirect = transfers === 0;
@@ -284,17 +294,14 @@ function enrichOneWayLeg(raw, direction) {
     month: dep.date.slice(0, 7),
     priceVnd,
     airlineCode,
-    airlineName: getAirlineName(airlineCode),
-    flightNumber: raw.flight_number ? `${airlineCode}${raw.flight_number}` : null,
+    airlineName,
     transfers,
     isDirect,
     durationMin: raw.duration_to ? Number(raw.duration_to) : raw.duration ? Number(raw.duration) : null,
     isPreferredTime,
     source: raw.source || 'travelpayouts',
     links: {
-      googleFlights: buildGoogleFlightsOneWayUrl(originAirport, destAirport, dep.date),
-      skyscanner: buildSkyscannerOneWayUrl(originAirport, destAirport, dep.date),
-      aviasales: normalizeAviasalesLink(raw.link),
+      airline: airlineBookingUrl,
     },
   };
 }
@@ -427,7 +434,6 @@ function buildOneWayCombos(outboundLegs, returnLegs) {
             airlineCode,
             airlineCodes,
             airlineName,
-            flightNumber: [out.flightNumber, ret.flightNumber].filter(Boolean).join(' / ') || null,
             transfers: out.transfers,
             returnTransfers: ret.transfers,
             isDirect,
@@ -439,19 +445,9 @@ function buildOneWayCombos(outboundLegs, returnLegs) {
             isIdealTime,
             source: out.source,
             links: {
-              googleFlights: buildGoogleFlightsRoundtripUrl(
-                CONFIG.route.origin,
-                out.bangkokAirport,
-                out.date,
-                ret.date
-              ),
-              skyscanner: buildSkyscannerRoundtripUrl(
-                CONFIG.route.origin,
-                out.bangkokAirport,
-                out.date,
-                ret.date
-              ),
-              aviasales: null,
+              airline: out.links.airline,
+              outboundAirline: out.links.airline,
+              returnAirline: ret.links.airline,
             },
             outboundLeg: {
               id: out.id,
@@ -463,7 +459,6 @@ function buildOneWayCombos(outboundLegs, returnLegs) {
               priceVnd: out.priceVnd,
               airlineCode: out.airlineCode,
               airlineName: out.airlineName,
-              flightNumber: out.flightNumber,
               transfers: out.transfers,
               isDirect: out.isDirect,
               isPreferredTime: out.isPreferredTime,
@@ -479,13 +474,11 @@ function buildOneWayCombos(outboundLegs, returnLegs) {
               priceVnd: ret.priceVnd,
               airlineCode: ret.airlineCode,
               airlineName: ret.airlineName,
-              flightNumber: ret.flightNumber,
               transfers: ret.transfers,
               isDirect: ret.isDirect,
               isPreferredTime: ret.isPreferredTime,
               links: ret.links,
             },
-            liveVerification: null,
           });
         }
       }
@@ -638,100 +631,6 @@ async function fetchTravelpayoutsAll(token) {
   return { rawRoundtrip, rawOutbound, rawReturn, requestCount, errors };
 }
 
-function shouldRunSerpApiVerification() {
-  if (!process.env.SERPAPI_KEY) return false;
-  if (String(process.env.SERPAPI_FORCE || '').toLowerCase() === 'true') return true;
-  if (process.env.GITHUB_EVENT_NAME === 'workflow_dispatch') return true;
-
-  const nowUtc7Hour = (new Date().getUTCHours() + CONFIG.timezoneOffsetHours) % 24;
-  return nowUtc7Hour < 12;
-}
-
-async function verifyTopDealsWithSerpApi(deals) {
-  const apiKey = process.env.SERPAPI_KEY;
-  const maxVerify = Math.max(0, Math.min(10, Number(process.env.SERPAPI_MAX_VERIFY ?? 3)));
-  if (!apiKey || maxVerify === 0 || !shouldRunSerpApiVerification()) {
-    return { verifiedCount: 0, skipped: true };
-  }
-
-  // Xác thực Top N deal khứ hồi cùng sân bay rẻ nhất (ưu tiên T6→CN, cuối tuần, giờ đẹp & bay thẳng)
-  const candidates = deals
-    .filter((d) => !d.isMixedAirport)
-    .sort((a, b) => {
-      const scoreA =
-        (a.isPriorityWeekend ? 0 : 1) * 1000 +
-        (a.isWeekendTrip ? 0 : 1) * 100 +
-        (a.isIdealTime ? 0 : 1) * 10 +
-        (a.isDirect ? 0 : 1);
-      const scoreB =
-        (b.isPriorityWeekend ? 0 : 1) * 1000 +
-        (b.isWeekendTrip ? 0 : 1) * 100 +
-        (b.isIdealTime ? 0 : 1) * 10 +
-        (b.isDirect ? 0 : 1);
-      if (scoreA !== scoreB) return scoreA - scoreB;
-      return a.priceVnd - b.priceVnd;
-    });
-
-  const seenDatePairs = new Set();
-  const targets = [];
-  for (const deal of candidates) {
-    const key = `${deal.destinationAirport}_${deal.departDate}_${deal.returnDate}`;
-    if (seenDatePairs.has(key)) continue;
-    seenDatePairs.add(key);
-    targets.push(deal);
-    if (targets.length >= maxVerify) break;
-  }
-
-  let verifiedCount = 0;
-
-  for (const deal of targets) {
-    const params = new URLSearchParams({
-      engine: 'google_flights',
-      departure_id: deal.origin,
-      arrival_id: deal.destinationAirport,
-      outbound_date: deal.departDate,
-      return_date: deal.returnDate,
-      type: '1',
-      currency: CONFIG.currency,
-      hl: 'vi',
-      gl: 'vn',
-      outbound_times: '5,14',
-      return_times: '15,23',
-      api_key: apiKey,
-    });
-    if (deal.isDirect) {
-      params.set('stops', '1');
-    }
-
-    try {
-      const data = await fetchJsonWithRetry(`${SERPAPI_ENDPOINT}?${params.toString()}`, 1);
-      const list = [...(data?.best_flights || []), ...(data?.other_flights || [])];
-      const cheapest = list
-        .filter((f) => Number.isFinite(Number(f.price)))
-        .sort((a, b) => Number(a.price) - Number(b.price))[0];
-
-      if (cheapest) {
-        const firstLeg = cheapest.flights?.[0];
-        deal.liveVerification = {
-          provider: 'google_flights_serpapi',
-          verifiedPriceVnd: Math.round(Number(cheapest.price)),
-          airline: firstLeg?.airline || deal.airlineName,
-          outboundDepTime: firstLeg?.departure_airport?.time?.slice(11, 16) || deal.departTime,
-          verifiedAt: new Date().toISOString(),
-          googleFlightsUrl: data?.search_metadata?.google_flights_url || deal.links.googleFlights,
-        };
-        verifiedCount += 1;
-      }
-    } catch (err) {
-      console.warn(`[SerpApi] Không thể xác thực ${deal.departDate}→${deal.returnDate}: ${err.message}`);
-    }
-
-    await sleep(300);
-  }
-
-  return { verifiedCount, skipped: false };
-}
-
 function deduplicateAndSortDeals(deals) {
   const map = new Map();
   for (const deal of deals) {
@@ -775,62 +674,60 @@ function buildMonthlySummary(deals) {
 }
 
 function generateDemoData() {
-  const nowIso = new Date().toISOString();
-
   // 1) Vé khứ hồi cùng hãng mẫu
   const rtSamples = [
-    { dest: 'DMK', dep: '2027-01-15T08:40:00+07:00', ret: '2027-01-17T19:15:00+07:00', airline: 'FD', num: '651', price: 2980000, tr: 0, dur: 95 },
-    { dest: 'BKK', dep: '2027-01-21T11:15:00+07:00', ret: '2027-01-24T17:30:00+07:00', airline: 'VZ', num: '971', price: 3150000, tr: 0, dur: 90 },
-    { dest: 'DMK', dep: '2027-02-19T09:20:00+07:00', ret: '2027-02-21T20:10:00+07:00', airline: 'SL', num: '219', price: 2490000, tr: 0, dur: 95 },
-    { dest: 'BKK', dep: '2027-02-25T10:35:00+07:00', ret: '2027-02-28T18:20:00+07:00', airline: 'VJ', num: '803', price: 2620000, tr: 0, dur: 90 },
-    { dest: 'DMK', dep: '2027-03-12T08:15:00+07:00', ret: '2027-03-14T19:45:00+07:00', airline: 'FD', num: '651', price: 2140000, tr: 0, dur: 95, verified: 2190000 },
-    { dest: 'BKK', dep: '2027-03-18T11:15:00+07:00', ret: '2027-03-21T17:15:00+07:00', airline: 'VJ', num: '801', price: 2290000, tr: 0, dur: 90, verified: 2320000 },
-    { dest: 'BKK', dep: '2027-03-19T17:50:00+07:00', ret: '2027-03-21T09:10:00+07:00', airline: 'VN', num: '605', price: 2650000, tr: 0, dur: 95 },
-    { dest: 'DMK', dep: '2027-04-02T09:05:00+07:00', ret: '2027-04-05T20:30:00+07:00', airline: 'FD', num: '653', price: 2560000, tr: 0, dur: 95 },
-    { dest: 'BKK', dep: '2027-04-22T12:20:00+07:00', ret: '2027-04-25T18:40:00+07:00', airline: 'VN', num: '601', price: 3290000, tr: 0, dur: 95 },
-    { dest: 'DMK', dep: '2027-05-14T08:30:00+07:00', ret: '2027-05-16T19:50:00+07:00', airline: 'FD', num: '651', price: 1960000, tr: 0, dur: 95, verified: 1995000 },
-    { dest: 'BKK', dep: '2027-05-20T10:50:00+07:00', ret: '2027-05-23T17:45:00+07:00', airline: 'VJ', num: '803', price: 2080000, tr: 0, dur: 90 },
-    { dest: 'DMK', dep: '2027-06-11T08:40:00+07:00', ret: '2027-06-13T19:20:00+07:00', airline: 'FD', num: '651', price: 2180000, tr: 0, dur: 95 },
-    { dest: 'BKK', dep: '2027-06-17T11:30:00+07:00', ret: '2027-06-20T18:10:00+07:00', airline: 'VZ', num: '971', price: 2350000, tr: 0, dur: 90 },
-    { dest: 'BKK', dep: '2027-07-09T09:45:00+07:00', ret: '2027-07-11T20:00:00+07:00', airline: 'VJ', num: '801', price: 2420000, tr: 0, dur: 90 },
-    { dest: 'DMK', dep: '2027-07-22T12:15:00+07:00', ret: '2027-07-25T18:55:00+07:00', airline: 'FD', num: '655', price: 2260000, tr: 0, dur: 95 },
-    { dest: 'DMK', dep: '2027-08-13T08:25:00+07:00', ret: '2027-08-15T19:40:00+07:00', airline: 'FD', num: '651', price: 1890000, tr: 0, dur: 95, verified: 1920000 },
-    { dest: 'BKK', dep: '2027-08-19T11:05:00+07:00', ret: '2027-08-22T17:50:00+07:00', airline: 'VJ', num: '803', price: 2050000, tr: 0, dur: 90 },
-    { dest: 'DMK', dep: '2027-09-10T09:10:00+07:00', ret: '2027-09-12T20:15:00+07:00', airline: 'SL', num: '219', price: 1980000, tr: 0, dur: 95 },
-    { dest: 'BKK', dep: '2027-09-16T11:45:00+07:00', ret: '2027-09-19T19:05:00+07:00', airline: 'VN', num: '601', price: 2890000, tr: 0, dur: 95 },
-    { dest: 'DMK', dep: '2027-10-08T08:50:00+07:00', ret: '2027-10-10T19:30:00+07:00', airline: 'FD', num: '651', price: 2340000, tr: 0, dur: 95 },
-    { dest: 'BKK', dep: '2027-10-15T09:00:00+07:00', ret: '2027-10-19T17:40:00+07:00', airline: 'PG', num: '992', price: 2490000, tr: 0, dur: 95 },
-    { dest: 'DMK', dep: '2027-10-15T07:10:00+07:00', ret: '2027-10-18T22:15:00+07:00', airline: 'AK', num: '521', price: 2210000, tr: 1, dur: 295 },
+    { dest: 'DMK', dep: '2027-01-15T08:40:00+07:00', ret: '2027-01-17T19:15:00+07:00', airline: 'FD', price: 2980000, tr: 0, dur: 95 },
+    { dest: 'BKK', dep: '2027-01-21T11:15:00+07:00', ret: '2027-01-24T17:30:00+07:00', airline: 'VZ', price: 3150000, tr: 0, dur: 90 },
+    { dest: 'DMK', dep: '2027-02-19T09:20:00+07:00', ret: '2027-02-21T20:10:00+07:00', airline: 'SL', price: 2490000, tr: 0, dur: 95 },
+    { dest: 'BKK', dep: '2027-02-25T10:35:00+07:00', ret: '2027-02-28T18:20:00+07:00', airline: 'VJ', price: 2620000, tr: 0, dur: 90 },
+    { dest: 'DMK', dep: '2027-03-12T08:15:00+07:00', ret: '2027-03-14T19:45:00+07:00', airline: 'FD', price: 2140000, tr: 0, dur: 95 },
+    { dest: 'BKK', dep: '2027-03-18T11:15:00+07:00', ret: '2027-03-21T17:15:00+07:00', airline: 'VJ', price: 2290000, tr: 0, dur: 90 },
+    { dest: 'BKK', dep: '2027-03-19T17:50:00+07:00', ret: '2027-03-21T09:10:00+07:00', airline: 'VN', price: 2650000, tr: 0, dur: 95 },
+    { dest: 'DMK', dep: '2027-04-02T09:05:00+07:00', ret: '2027-04-05T20:30:00+07:00', airline: 'FD', price: 2560000, tr: 0, dur: 95 },
+    { dest: 'BKK', dep: '2027-04-22T12:20:00+07:00', ret: '2027-04-25T18:40:00+07:00', airline: 'VN', price: 3290000, tr: 0, dur: 95 },
+    { dest: 'DMK', dep: '2027-05-14T08:30:00+07:00', ret: '2027-05-16T19:50:00+07:00', airline: 'FD', price: 1960000, tr: 0, dur: 95 },
+    { dest: 'BKK', dep: '2027-05-20T10:50:00+07:00', ret: '2027-05-23T17:45:00+07:00', airline: 'VJ', price: 2080000, tr: 0, dur: 90 },
+    { dest: 'DMK', dep: '2027-06-11T08:40:00+07:00', ret: '2027-06-13T19:20:00+07:00', airline: 'FD', price: 2180000, tr: 0, dur: 95 },
+    { dest: 'BKK', dep: '2027-06-17T11:30:00+07:00', ret: '2027-06-20T18:10:00+07:00', airline: 'VZ', price: 2350000, tr: 0, dur: 90 },
+    { dest: 'BKK', dep: '2027-07-09T09:45:00+07:00', ret: '2027-07-11T20:00:00+07:00', airline: 'VJ', price: 2420000, tr: 0, dur: 90 },
+    { dest: 'DMK', dep: '2027-07-22T12:15:00+07:00', ret: '2027-07-25T18:55:00+07:00', airline: 'FD', price: 2260000, tr: 0, dur: 95 },
+    { dest: 'DMK', dep: '2027-08-13T08:25:00+07:00', ret: '2027-08-15T19:40:00+07:00', airline: 'FD', price: 1890000, tr: 0, dur: 95 },
+    { dest: 'BKK', dep: '2027-08-19T11:05:00+07:00', ret: '2027-08-22T17:50:00+07:00', airline: 'VJ', price: 2050000, tr: 0, dur: 90 },
+    { dest: 'DMK', dep: '2027-09-10T09:10:00+07:00', ret: '2027-09-12T20:15:00+07:00', airline: 'SL', price: 1980000, tr: 0, dur: 95 },
+    { dest: 'BKK', dep: '2027-09-16T11:45:00+07:00', ret: '2027-09-19T19:05:00+07:00', airline: 'VN', price: 2890000, tr: 0, dur: 95 },
+    { dest: 'DMK', dep: '2027-10-08T08:50:00+07:00', ret: '2027-10-10T19:30:00+07:00', airline: 'FD', price: 2340000, tr: 0, dur: 95 },
+    { dest: 'BKK', dep: '2027-10-15T09:00:00+07:00', ret: '2027-10-19T17:40:00+07:00', airline: 'PG', price: 2490000, tr: 0, dur: 95 },
+    { dest: 'DMK', dep: '2027-10-15T07:10:00+07:00', ret: '2027-10-18T22:15:00+07:00', airline: 'AK', price: 2210000, tr: 1, dur: 295 },
   ];
 
   // 2) Vé 1 chiều chiều đi (SGN → BKK/DMK) & chiều về (BKK/DMK → SGN) để ghép combo rẻ hơn cả khứ hồi!
   const owOutboundSamples = [
-    { dest: 'BKK', dep: '2027-03-12T08:35:00+07:00', airline: 'VJ', num: '801', price: 960000, tr: 0, dur: 90 },
-    { dest: 'DMK', dep: '2027-03-12T09:10:00+07:00', airline: 'SL', num: '219', price: 1020000, tr: 0, dur: 95 },
-    { dest: 'BKK', dep: '2027-05-14T08:40:00+07:00', airline: 'VJ', num: '801', price: 890000, tr: 0, dur: 90 },
-    { dest: 'DMK', dep: '2027-05-14T10:15:00+07:00', airline: 'FD', num: '651', price: 930000, tr: 0, dur: 95 },
-    { dest: 'BKK', dep: '2027-05-20T11:15:00+07:00', airline: 'VZ', num: '971', price: 940000, tr: 0, dur: 90 },
-    { dest: 'DMK', dep: '2027-06-11T09:05:00+07:00', airline: 'SL', num: '219', price: 980000, tr: 0, dur: 95 },
-    { dest: 'BKK', dep: '2027-08-13T08:35:00+07:00', airline: 'VJ', num: '801', price: 860000, tr: 0, dur: 90 },
-    { dest: 'DMK', dep: '2027-08-13T09:50:00+07:00', airline: 'FD', num: '651', price: 910000, tr: 0, dur: 95 },
-    { dest: 'BKK', dep: '2027-08-19T11:05:00+07:00', airline: 'VJ', num: '803', price: 920000, tr: 0, dur: 90 },
-    { dest: 'DMK', dep: '2027-09-10T08:55:00+07:00', airline: 'DD', num: '3211', price: 940000, tr: 0, dur: 95 },
-    { dest: 'BKK', dep: '2027-10-08T09:15:00+07:00', airline: 'VJ', num: '801', price: 1090000, tr: 0, dur: 90 },
+    { dest: 'BKK', dep: '2027-03-12T08:35:00+07:00', airline: 'VJ', price: 960000, tr: 0, dur: 90 },
+    { dest: 'DMK', dep: '2027-03-12T09:10:00+07:00', airline: 'SL', price: 1020000, tr: 0, dur: 95 },
+    { dest: 'BKK', dep: '2027-05-14T08:40:00+07:00', airline: 'VJ', price: 890000, tr: 0, dur: 90 },
+    { dest: 'DMK', dep: '2027-05-14T10:15:00+07:00', airline: 'FD', price: 930000, tr: 0, dur: 95 },
+    { dest: 'BKK', dep: '2027-05-20T11:15:00+07:00', airline: 'VZ', price: 940000, tr: 0, dur: 90 },
+    { dest: 'DMK', dep: '2027-06-11T09:05:00+07:00', airline: 'SL', price: 980000, tr: 0, dur: 95 },
+    { dest: 'BKK', dep: '2027-08-13T08:35:00+07:00', airline: 'VJ', price: 860000, tr: 0, dur: 90 },
+    { dest: 'DMK', dep: '2027-08-13T09:50:00+07:00', airline: 'FD', price: 910000, tr: 0, dur: 95 },
+    { dest: 'BKK', dep: '2027-08-19T11:05:00+07:00', airline: 'VJ', price: 920000, tr: 0, dur: 90 },
+    { dest: 'DMK', dep: '2027-09-10T08:55:00+07:00', airline: 'DD', price: 940000, tr: 0, dur: 95 },
+    { dest: 'BKK', dep: '2027-10-08T09:15:00+07:00', airline: 'VJ', price: 1090000, tr: 0, dur: 90 },
   ];
 
   const owReturnSamples = [
-    { orig: 'DMK', dep: '2027-03-14T19:45:00+07:00', airline: 'FD', num: '658', price: 980000, tr: 0, dur: 95 },
-    { orig: 'BKK', dep: '2027-03-15T18:20:00+07:00', airline: 'VZ', num: '974', price: 1040000, tr: 0, dur: 90 },
-    { orig: 'DMK', dep: '2027-05-16T19:50:00+07:00', airline: 'FD', num: '658', price: 880000, tr: 0, dur: 95 },
-    { orig: 'DMK', dep: '2027-05-17T20:25:00+07:00', airline: 'SL', num: '220', price: 910000, tr: 0, dur: 95 },
-    { orig: 'BKK', dep: '2027-05-18T18:10:00+07:00', airline: 'VJ', num: '806', price: 870000, tr: 0, dur: 90 },
-    { orig: 'DMK', dep: '2027-05-23T18:30:00+07:00', airline: 'FD', num: '656', price: 920000, tr: 0, dur: 95 },
-    { orig: 'BKK', dep: '2027-06-13T19:15:00+07:00', airline: 'VJ', num: '806', price: 990000, tr: 0, dur: 90 },
-    { orig: 'DMK', dep: '2027-08-15T19:40:00+07:00', airline: 'FD', num: '658', price: 850000, tr: 0, dur: 95 },
-    { orig: 'BKK', dep: '2027-08-16T17:55:00+07:00', airline: 'VZ', num: '974', price: 890000, tr: 0, dur: 90 },
-    { orig: 'DMK', dep: '2027-08-22T20:10:00+07:00', airline: 'SL', num: '220', price: 900000, tr: 0, dur: 95 },
-    { orig: 'BKK', dep: '2027-09-12T18:50:00+07:00', airline: 'VJ', num: '806', price: 950000, tr: 0, dur: 90 },
-    { orig: 'DMK', dep: '2027-10-10T20:05:00+07:00', airline: 'FD', num: '658', price: 1050000, tr: 0, dur: 95 },
+    { orig: 'DMK', dep: '2027-03-14T19:45:00+07:00', airline: 'FD', price: 980000, tr: 0, dur: 95 },
+    { orig: 'BKK', dep: '2027-03-15T18:20:00+07:00', airline: 'VZ', price: 1040000, tr: 0, dur: 90 },
+    { orig: 'DMK', dep: '2027-05-16T19:50:00+07:00', airline: 'FD', price: 880000, tr: 0, dur: 95 },
+    { orig: 'DMK', dep: '2027-05-17T20:25:00+07:00', airline: 'SL', price: 910000, tr: 0, dur: 95 },
+    { orig: 'BKK', dep: '2027-05-18T18:10:00+07:00', airline: 'VJ', price: 870000, tr: 0, dur: 90 },
+    { orig: 'DMK', dep: '2027-05-23T18:30:00+07:00', airline: 'FD', price: 920000, tr: 0, dur: 95 },
+    { orig: 'BKK', dep: '2027-06-13T19:15:00+07:00', airline: 'VJ', price: 990000, tr: 0, dur: 90 },
+    { orig: 'DMK', dep: '2027-08-15T19:40:00+07:00', airline: 'FD', price: 850000, tr: 0, dur: 95 },
+    { orig: 'BKK', dep: '2027-08-16T17:55:00+07:00', airline: 'VZ', price: 890000, tr: 0, dur: 90 },
+    { orig: 'DMK', dep: '2027-08-22T20:10:00+07:00', airline: 'SL', price: 900000, tr: 0, dur: 95 },
+    { orig: 'BKK', dep: '2027-09-12T18:50:00+07:00', airline: 'VJ', price: 950000, tr: 0, dur: 90 },
+    { orig: 'DMK', dep: '2027-10-10T20:05:00+07:00', airline: 'FD', price: 1050000, tr: 0, dur: 95 },
   ];
 
   const roundtripDeals = rtSamples
@@ -843,23 +740,12 @@ function generateDemoData() {
         departure_at: s.dep,
         return_at: s.ret,
         airline: s.airline,
-        flight_number: s.num,
         price: s.price,
         transfers: s.tr,
         return_transfers: s.tr,
         duration_to: s.dur,
         duration_back: s.dur,
         source: 'demo',
-        liveVerification: s.verified
-          ? {
-              provider: 'google_flights_serpapi',
-              verifiedPriceVnd: s.verified,
-              airline: getAirlineName(s.airline),
-              outboundDepTime: s.dep.slice(11, 16),
-              verifiedAt: nowIso,
-              googleFlightsUrl: buildGoogleFlightsRoundtripUrl('SGN', s.dest, s.dep.slice(0, 10), s.ret.slice(0, 10)),
-            }
-          : null,
       })
     )
     .filter(Boolean);
@@ -875,7 +761,6 @@ function generateDemoData() {
             destination_airport: s.dest,
             departure_at: s.dep,
             airline: s.airline,
-            flight_number: s.num,
             price: s.price,
             transfers: s.tr,
             duration_to: s.dur,
@@ -898,7 +783,6 @@ function generateDemoData() {
             destination_airport: 'SGN',
             departure_at: s.dep,
             airline: s.airline,
-            flight_number: s.num,
             price: s.price,
             transfers: s.tr,
             duration_to: s.dur,
@@ -1024,9 +908,10 @@ async function main() {
   let returnLegs = [];
   let mode = 'demo';
   let metaStats = {
+    source: 'travelpayouts',
     travelpayoutsRequests: 0,
-    serpApiVerifiedCount: 0,
-    serpApiSkipped: true,
+    filteredInconsistentRoundtrips: 0,
+    filteredInconsistentOneWays: 0,
     errors: [],
   };
 
@@ -1036,7 +921,7 @@ async function main() {
     roundtripDeals = demo.roundtripDeals;
     outboundLegs = demo.outboundLegs;
     returnLegs = demo.returnLegs;
-    metaStats.serpApiVerifiedCount = roundtripDeals.filter((d) => d.liveVerification).length;
+    metaStats.source = 'demo';
   } else {
     mode = 'live';
     console.log('[Saleflight] Đang quét vé khứ hồi & 1 chiều SGN ↔ BKK/DMK năm 2027 từ Travelpayouts v3...');
@@ -1044,32 +929,43 @@ async function main() {
     metaStats.travelpayoutsRequests = fetched.requestCount;
     metaStats.errors = fetched.errors;
 
-    roundtripDeals = deduplicateAndSortDeals(
-      fetched.rawRoundtrip.map(enrichRoundtripDeal).filter(Boolean)
-    );
-    outboundLegs = deduplicateOneWayLegs(
-      fetched.rawOutbound.map((item) => enrichOneWayLeg(item, 'outbound')).filter(Boolean)
-    );
-    returnLegs = deduplicateOneWayLegs(
-      fetched.rawReturn.map((item) => enrichOneWayLeg(item, 'return')).filter(Boolean)
-    );
+    const rawRtEnriched = fetched.rawRoundtrip.map(enrichRoundtripDeal);
+    const rawOutEnriched = fetched.rawOutbound.map((item) => enrichOneWayLeg(item, 'outbound'));
+    const rawRetEnriched = fetched.rawReturn.map((item) => enrichOneWayLeg(item, 'return'));
+
+    metaStats.filteredInconsistentRoundtrips = fetched.rawRoundtrip.filter((raw) => {
+      const origin = String(raw.origin_airport || raw.origin || CONFIG.route.origin).toUpperCase();
+      const dest = String(raw.destination_airport || raw.destination || 'BKK').toUpperCase();
+      const airline = String(raw.airline || '').toUpperCase();
+      return !isConsistentRoundtripRaw(raw, origin, dest, airline);
+    }).length;
+
+    metaStats.filteredInconsistentOneWays =
+      fetched.rawOutbound.filter((raw) => {
+        const origin = String(raw.origin_airport || raw.origin || CONFIG.route.origin).toUpperCase();
+        const dest = String(raw.destination_airport || raw.destination || 'BKK').toUpperCase();
+        const airline = String(raw.airline || '').toUpperCase();
+        return !isConsistentOneWayRaw(raw, origin, dest, airline);
+      }).length +
+      fetched.rawReturn.filter((raw) => {
+        const origin = String(raw.origin_airport || raw.origin || 'BKK').toUpperCase();
+        const dest = String(raw.destination_airport || raw.destination || CONFIG.route.origin).toUpperCase();
+        const airline = String(raw.airline || '').toUpperCase();
+        return !isConsistentOneWayRaw(raw, origin, dest, airline);
+      }).length;
+
+    roundtripDeals = deduplicateAndSortDeals(rawRtEnriched.filter(Boolean));
+    outboundLegs = deduplicateOneWayLegs(rawOutEnriched.filter(Boolean));
+    returnLegs = deduplicateOneWayLegs(rawRetEnriched.filter(Boolean));
 
     console.log(
-      `[Saleflight] Thu được ${roundtripDeals.length} vé khứ hồi, ${outboundLegs.length} vé 1 chiều đi, ${returnLegs.length} vé 1 chiều về (${fetched.requestCount} requests).`
+      `[Saleflight] Thu được ${roundtripDeals.length} vé khứ hồi sạch (loại ${metaStats.filteredInconsistentRoundtrips} vé trộn hãng/sân bay), ` +
+        `${outboundLegs.length} vé 1 chiều đi, ${returnLegs.length} vé 1 chiều về (${fetched.requestCount} requests).`
     );
   }
 
   const mixedOneWayCombos = buildOneWayCombos(outboundLegs, returnLegs);
   const allDeals = deduplicateAndSortDeals([...roundtripDeals, ...mixedOneWayCombos]);
-
-  if (mode === 'live') {
-    const serpRes = await verifyTopDealsWithSerpApi(allDeals);
-    metaStats.serpApiVerifiedCount = serpRes.verifiedCount;
-    metaStats.serpApiSkipped = serpRes.skipped;
-    if (!serpRes.skipped) {
-      console.log(`[Saleflight] Đã xác thực giá live qua SerpApi cho ${serpRes.verifiedCount} deal.`);
-    }
-  }
 
   const months = buildMonthlySummary(allDeals);
   const idealDeals = allDeals.filter((d) => d.isPreferredDuration && d.isIdealTime && d.isDirect);

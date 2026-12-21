@@ -25,7 +25,24 @@ function formatVnd(amount) {
 }
 
 function getEffectivePrice(deal) {
-  return deal.liveVerification?.verifiedPriceVnd || deal.priceVnd;
+  return deal.priceVnd;
+}
+
+function formatDateTimeVi(isoTimestamp) {
+  const dt = isoTimestamp ? new Date(isoTimestamp) : new Date();
+  if (Number.isNaN(dt.getTime())) return '';
+  return new Intl.DateTimeFormat('vi-VN', {
+    hour: '2-digit',
+    minute: '2-digit',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    timeZone: 'Asia/Ho_Chi_Minh',
+  }).format(dt);
+}
+
+function getAppUrl() {
+  return (process.env.APP_URL || '').trim();
 }
 
 function getDealNotifyKey(deal) {
@@ -247,24 +264,6 @@ export function pickBestCandidates(deals) {
 }
 
 export function evaluateTrigger(snapshot, alertState, options = {}) {
-  const candidates = pickBestCandidates(snapshot?.deals || []);
-  if (candidates.length === 0) {
-    return {
-      shouldNotify: false,
-      triggerType: null,
-      reason: null,
-      skippedReason: 'Không có deal nào trong snapshot để đánh giá.',
-      bestDeal: null,
-      bestPrice: null,
-      targetPriceVnd: Number(
-        options.targetPriceVnd ||
-          process.env.ALERT_TARGET_PRICE_VND ||
-          CONFIG.notifications.defaultAlertTargetPriceVnd
-      ),
-      featuredDeals: [],
-    };
-  }
-
   const targetPriceVnd = Number(
     options.targetPriceVnd ||
       process.env.ALERT_TARGET_PRICE_VND ||
@@ -272,6 +271,36 @@ export function evaluateTrigger(snapshot, alertState, options = {}) {
   );
   const minDropVnd = Number(options.minDropVnd ?? CONFIG.notifications.minPriceDropVnd);
   const force = Boolean(options.force);
+  const notifyOnCronComplete = options.notifyOnCronComplete !== false;
+
+  const candidates = pickBestCandidates(snapshot?.deals || []);
+  if (candidates.length === 0) {
+    if (notifyOnCronComplete) {
+      return {
+        shouldNotify: true,
+        isDealAlert: false,
+        triggerType: 'cron_update',
+        reason: 'Đã cập nhật giá vé mới nhất',
+        skippedReason: null,
+        bestDeal: null,
+        bestPrice: null,
+        targetPriceVnd,
+        featuredDeals: [],
+      };
+    }
+
+    return {
+      shouldNotify: false,
+      isDealAlert: false,
+      triggerType: null,
+      reason: null,
+      skippedReason: 'Không có deal nào trong snapshot để đánh giá.',
+      bestDeal: null,
+      bestPrice: null,
+      targetPriceVnd,
+      featuredDeals: [],
+    };
+  }
 
   const bestDeal = candidates[0];
   const bestPrice = getEffectivePrice(bestDeal);
@@ -309,8 +338,23 @@ export function evaluateTrigger(snapshot, alertState, options = {}) {
   }
 
   if (!reason) {
+    if (notifyOnCronComplete) {
+      return {
+        shouldNotify: true,
+        isDealAlert: false,
+        triggerType: 'cron_update',
+        reason: 'Đã cập nhật giá vé mới nhất',
+        skippedReason: null,
+        bestDeal,
+        bestPrice,
+        targetPriceVnd,
+        featuredDeals: [bestDeal],
+      };
+    }
+
     return {
       shouldNotify: false,
+      isDealAlert: false,
       triggerType: null,
       reason: null,
       skippedReason: `Giá rẻ nhất hiện tại (${formatVnd(bestPrice)}) chưa phá kỷ lục cũ (${formatVnd(
@@ -336,6 +380,7 @@ export function evaluateTrigger(snapshot, alertState, options = {}) {
 
   return {
     shouldNotify: true,
+    isDealAlert: true,
     triggerType,
     reason,
     skippedReason: null,
@@ -352,9 +397,10 @@ function formatDealBlockForZalo(deal, idx) {
   const retAirport = deal.returnAirport || deal.destinationAirport;
   const departTimeStr = deal.departTime ? ` · ${deal.departTime}` : '';
   const returnTimeStr = deal.returnTime ? ` · ${deal.returnTime}` : '';
+  const prefix = typeof idx === 'number' ? `#${idx + 1} · ` : '';
 
   return [
-    `#${idx + 1} · ${price} · ${deal.airlineName}`,
+    `${prefix}${price} · ${deal.airlineName}`,
     `• Đi: ${formatDateWithWeekdayVi(deal.departDate)}${departTimeStr} (SGN → ${outAirport})`,
     `• Về: ${formatDateWithWeekdayVi(deal.returnDate)}${returnTimeStr} (${retAirport} → SGN)`,
   ].join('\n');
@@ -362,16 +408,43 @@ function formatDealBlockForZalo(deal, idx) {
 
 export function buildZaloMessage(evalResult, snapshot) {
   const demoTag = snapshot.mode === 'demo' ? ' [DEMO]' : '';
+  const updatedAtLabel = formatDateTimeVi(snapshot.updatedAt);
+  const appUrl = getAppUrl();
+  const footer = appUrl ? `\n\n👉 Vào app kiểm tra giá: ${appUrl}` : '';
+
+  if (evalResult.triggerType === 'cron_update') {
+    const lines = [
+      `🔄 Saleflight 2027${demoTag} — Đã cập nhật giá mới nhất`,
+      `🕒 Thời điểm: ${updatedAtLabel} (giờ VN)`,
+    ];
+
+    if (evalResult.bestDeal) {
+      lines.push(
+        `Chưa có deal mới chạm ngưỡng ≤ ${formatVnd(evalResult.targetPriceVnd)}.`,
+        '',
+        'Giá cuối tuần rẻ nhất hiện tại:',
+        formatDealBlockForZalo(evalResult.bestDeal, null)
+      );
+    } else {
+      lines.push('Hệ thống đã hoàn tất quét dữ liệu mới nhất. Mời bạn mở app để kiểm tra giá vé.');
+    }
+
+    const body = `${lines.join('\n')}${footer}`.trim();
+    return body.length <= ZALO_MAX_TEXT_LENGTH
+      ? body
+      : `${body.slice(0, ZALO_MAX_TEXT_LENGTH - 3)}...`;
+  }
 
   const header = [
     `✈️ Saleflight 2027${demoTag} — Vé rẻ cuối tuần`,
     `🔥 ${evalResult.reason}`,
+    `🕒 Cập nhật: ${updatedAtLabel} (giờ VN)`,
   ].join('\n');
 
   const blocks = [];
   for (let idx = 0; idx < evalResult.featuredDeals.length; idx++) {
     const block = formatDealBlockForZalo(evalResult.featuredDeals[idx], idx);
-    const candidate = `${header}\n\n${[...blocks, block].join('\n\n')}`;
+    const candidate = `${header}\n\n${[...blocks, block].join('\n\n')}${footer}`;
     if (candidate.length <= ZALO_MAX_TEXT_LENGTH) {
       blocks.push(block);
     } else if (blocks.length === 0) {
@@ -381,7 +454,7 @@ export function buildZaloMessage(evalResult, snapshot) {
     }
   }
 
-  return `${header}\n\n${blocks.join('\n\n')}`.trim();
+  return `${header}\n\n${blocks.join('\n\n')}${footer}`.trim();
 }
 
 async function sendZaloBot(text) {
@@ -484,36 +557,46 @@ async function appendNotificationFeed({
 }) {
   const feed = await readNotificationFeed();
   const nowIso = new Date().toISOString();
-  const dedupeKey = `${evalResult.triggerType}|${evalResult.bestDeal.id}|${evalResult.bestPrice}|${zaloStatus}`;
+  const bestIdPart = evalResult.bestDeal?.id || 'cron';
+  const isCronUpdate = evalResult.triggerType === 'cron_update';
+  const dedupeKey = isCronUpdate
+    ? `${evalResult.triggerType}|${snapshot.updatedAt || nowIso}|${zaloStatus}`
+    : `${evalResult.triggerType}|${bestIdPart}|${evalResult.bestPrice ?? 'na'}|${zaloStatus}`;
 
   const entry = {
-    id: `notif_${Date.now()}_${evalResult.bestDeal.id.slice(0, 24)}`,
+    id: `notif_${Date.now()}_${bestIdPart.slice(0, 24)}`,
     dedupeKey,
     createdAt: nowIso,
     type: evalResult.triggerType || 'first_milestone',
     title: evalResult.reason,
     reason: evalResult.reason,
     messageText: messageText || null,
-    bestPriceVnd: evalResult.bestPrice,
+    bestPriceVnd: evalResult.bestPrice ?? null,
     targetPriceVnd: evalResult.targetPriceVnd,
     mode: snapshot.mode || 'live',
     zaloStatus, // 'sent' | 'not_configured' | 'failed'
     zaloError: zaloError || null,
-    deals: evalResult.featuredDeals.map(serializeDealForFeed),
+    deals: (evalResult.featuredDeals || []).map(serializeDealForFeed),
   };
 
   let items = [...feed.items];
-  // Tránh lặp lại liên tiếp cùng một thông báo giống hệt nhau (ví dụ khi chưa cấu hình Zalo Bot)
-  if (evalResult.triggerType !== 'manual_test' && items[0]?.dedupeKey === dedupeKey) {
+  // Tránh lặp lại liên tiếp cùng một thông báo giống hệt nhau
+  if (
+    evalResult.triggerType !== 'manual_test' &&
+    !isCronUpdate &&
+    items[0]?.dedupeKey === dedupeKey
+  ) {
     items[0] = { ...entry, id: items[0].id };
   } else {
     items = [entry, ...items].slice(0, CONFIG.notifications.maxStoredNotifications || 50);
   }
 
   const nextBest =
-    feed.lastNotifiedBestPriceVnd === null
-      ? evalResult.bestPrice
-      : Math.min(feed.lastNotifiedBestPriceVnd, evalResult.bestPrice);
+    evalResult.isDealAlert && Number.isFinite(evalResult.bestPrice)
+      ? feed.lastNotifiedBestPriceVnd === null
+        ? evalResult.bestPrice
+        : Math.min(feed.lastNotifiedBestPriceVnd, evalResult.bestPrice)
+      : feed.lastNotifiedBestPriceVnd;
 
   const nextFeed = {
     schemaVersion: 1,
@@ -605,8 +688,14 @@ export async function evaluateAndNotify(snapshot, options = {}) {
     });
   }
 
-  // Chỉ cập nhật alert-state.json khi chạy dữ liệu live và đã gửi Zalo Bot thành công
-  if (sentChannels.includes('zalo') && snapshot.mode === 'live') {
+  // Chỉ cập nhật alert-state.json khi là thông báo deal HOT ở chế độ live và đã gửi Zalo Bot thành công
+  // (không ghi đè mốc kỷ lục giá đáy khi chỉ gửi thông báo hoàn tất cron job)
+  if (
+    sentChannels.includes('zalo') &&
+    snapshot.mode === 'live' &&
+    evalResult.isDealAlert &&
+    evalResult.bestDeal
+  ) {
     const mergedKeys = Array.from(
       new Set([
         ...(alertState.notifiedDealKeys || []),

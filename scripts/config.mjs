@@ -88,7 +88,58 @@ export const CONFIG = {
     SQ: 'Singapore Airlines',
     MH: 'Malaysia Airlines',
     OD: 'Batik Air Malaysia',
-    WE: 'Thai Smile',
+    WE: 'Thai Airways',
+    '5J': 'Cebu Pacific',
+    FZ: 'flydubai',
+    PR: 'Philippine Airlines',
+    CX: 'Cathay Pacific',
+    CI: 'China Airlines',
+    BR: 'EVA Air',
+    KE: 'Korean Air',
+    OZ: 'Asiana Airlines',
+    QR: 'Qatar Airways',
+    EK: 'Emirates',
+    EY: 'Etihad Airways',
+    '6E': 'IndiGo',
+    K6: 'Air Cambodia',
+    QV: 'Lao Airlines',
+    '8M': 'Myanmar Airways',
+  },
+
+  // Trang đặt vé chính thức của từng hãng hàng không
+  airlineBookingUrls: {
+    VJ: 'https://www.vietjetair.com/vi',
+    VZ: 'https://www.vietjetair.com/vi',
+    FD: 'https://www.airasia.com/vi/vn',
+    AK: 'https://www.airasia.com/vi/vn',
+    SL: 'https://www.lionairthai.com/en/',
+    DD: 'https://www.nokair.com/',
+    VN: 'https://www.vietnamairlines.com/vn/vi/home',
+    TG: 'https://www.thaiairways.com/en_VN/index.page',
+    PG: 'https://www.bangkokair.com/',
+    QH: 'https://www.bambooairways.com/vn/vi/home',
+    VU: 'https://www.vietravelairlines.com/vn/vi',
+    BL: 'https://www.pacificairlines.com/vn/vi/',
+    TR: 'https://www.flyscoot.com/vi',
+    SQ: 'https://www.singaporeair.com/vi_VN/vn/home',
+    MH: 'https://www.malaysiaairlines.com/vn/en/home.html',
+    OD: 'https://www.batikair.com.my/',
+    WE: 'https://www.thaiairways.com/en_VN/index.page',
+    '5J': 'https://www.cebupacificair.com/en-VN/',
+    FZ: 'https://www.flydubai.com/en/',
+    PR: 'https://www.philippineairlines.com/',
+    CX: 'https://www.cathaypacific.com/cx/vi_VN.html',
+    CI: 'https://www.china-airlines.com/vn/vi',
+    BR: 'https://www.evaair.com/vi-vn/index.html',
+    KE: 'https://www.koreanair.com/',
+    OZ: 'https://flyasiana.com/',
+    QR: 'https://www.qatarairways.com/vi-vn/homepage.html',
+    EK: 'https://www.emirates.com/vn/vietnamese/',
+    EY: 'https://www.etihad.com/en-vn/',
+    '6E': 'https://www.goindigo.in/',
+    K6: 'https://www.cambodiaangkorair.com/',
+    QV: 'https://laoairlines.com/',
+    '8M': 'https://maiair.com/',
   },
 };
 
@@ -96,6 +147,15 @@ export function getAirlineName(code) {
   if (!code) return 'Hãng bay';
   const upper = String(code).toUpperCase();
   return CONFIG.airlines[upper] || upper;
+}
+
+export function getAirlineBookingUrl(code, fallbackName = '') {
+  const upper = String(code || '').trim().toUpperCase();
+  if (upper && CONFIG.airlineBookingUrls[upper]) {
+    return CONFIG.airlineBookingUrls[upper];
+  }
+  const query = `${fallbackName || getAirlineName(upper)} official website booking`;
+  return `https://www.google.com/search?q=${encodeURIComponent(query)}`;
 }
 
 const WEEKDAYS_VI = ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'];

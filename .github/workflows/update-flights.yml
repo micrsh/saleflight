@@ -6,11 +6,6 @@ on:
     - cron: '0 0,12 * * *'
   workflow_dispatch:
     inputs:
-      force_serpapi:
-        description: 'Bắt buộc chạy xác thực giá live SerpApi (nếu đã cài SERPAPI_KEY)'
-        required: false
-        default: 'false'
-        type: boolean
       force_notify:
         description: 'Bắt buộc gửi thông báo test qua Zalo Bot kể cả khi giá chưa phá đáy mới'
         required: false
@@ -35,9 +30,6 @@ jobs:
       - name: Fetch SGN <-> BKK/DMK 2027 flights & send Zalo Bot alerts
         env:
           TRAVELPAYOUTS_TOKEN: ${{ secrets.TRAVELPAYOUTS_TOKEN }}
-          SERPAPI_KEY: ${{ secrets.SERPAPI_KEY }}
-          SERPAPI_MAX_VERIFY: ${{ vars.SERPAPI_MAX_VERIFY || '3' }}
-          SERPAPI_FORCE: ${{ inputs.force_serpapi || 'false' }}
           ALERT_TARGET_PRICE_VND: ${{ vars.ALERT_TARGET_PRICE_VND || '2500000' }}
           APP_URL: ${{ vars.APP_URL || '' }}
           ZALO_BOT_TOKEN: ${{ secrets.ZALO_BOT_TOKEN }}

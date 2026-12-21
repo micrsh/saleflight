@@ -239,7 +239,7 @@ body {
   background: linear-gradient(135deg, #0369a1 0%, #0284c7 55%, #0ea5e9 100%);
   color: #fff;
   border-radius: var(--radius);
-  padding: 18px;
+  padding: 15px;
   box-shadow: 0 10px 28px rgba(2, 132, 199, 0.28);
 }
 
@@ -289,19 +289,38 @@ body {
 
 .hero-legs {
   margin: 12px 0;
-  padding: 10px 12px;
+  padding: 10px;
   border-radius: 12px;
   background: rgba(255, 255, 255, 0.14);
-  display: grid;
-  gap: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
   font-size: 13px;
 }
 
-.hero-leg {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 8px;
+.hero-legs .deal-leg {
+  color: #fff;
+}
+
+.hero-legs .deal-leg + .deal-leg {
+  padding-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.18);
+}
+
+.hero-legs .leg-tag {
+  background: rgba(255, 255, 255, 0.22);
+  color: #fff;
+}
+
+.hero-legs .leg-date,
+.hero-legs .leg-time,
+.hero-legs .leg-time.good,
+.hero-legs .leg-price {
+  color: #fff;
+}
+
+.hero-legs .leg-airline {
+  color: rgba(255, 255, 255, 0.88);
 }
 
 .hero-actions {
@@ -309,6 +328,11 @@ body {
   flex-wrap: wrap;
   gap: 8px;
   margin-top: 12px;
+}
+
+.hero-actions .btn {
+  flex: 1 1 200px;
+  min-height: 38px;
 }
 
 .btn-hero-main {
@@ -323,6 +347,17 @@ body {
   color: #fff;
   border-color: rgba(255, 255, 255, 0.3);
   padding: 9px 12px;
+}
+
+.btn-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.btn-arrow {
+  flex-shrink: 0;
 }
 
 .skeleton-box {
@@ -533,13 +568,19 @@ body {
 }
 
 .pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 32px;
   border: 1px solid var(--border);
   background: var(--surface-muted);
   color: var(--text-muted);
   border-radius: 999px;
-  padding: 6px 12px;
+  padding: 0 12px;
   font-size: 12px;
   font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
   cursor: pointer;
 }
 
@@ -638,14 +679,17 @@ body {
 
 .deal-head {
   display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 10px;
+  flex-direction: column;
+  gap: 8px;
 }
 
-.deal-price-wrap {
-  display: flex;
-  flex-direction: column;
+@media (min-width: 560px) {
+  .deal-head {
+    flex-direction: row;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+  }
 }
 
 .deal-price {
@@ -653,30 +697,41 @@ body {
   font-weight: 800;
   color: var(--text);
   letter-spacing: -0.02em;
+  line-height: 1.15;
+  white-space: nowrap;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
 }
 
 .deal-card.under-target .deal-price {
   color: var(--emerald);
 }
 
-.deal-live-note {
-  font-size: 11px;
-  font-weight: 700;
-  color: var(--primary);
-}
-
 .deal-badges {
   display: flex;
   flex-wrap: wrap;
-  justify-content: flex-end;
+  align-items: center;
   gap: 5px;
 }
 
+@media (min-width: 560px) {
+  .deal-badges {
+    justify-content: flex-end;
+  }
+}
+
 .badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
   font-size: 11px;
   font-weight: 700;
-  padding: 3px 8px;
-  border-radius: 999px;
+  line-height: 1;
+  white-space: nowrap;
+  flex-shrink: 0;
   background: var(--surface-muted);
   color: var(--text-muted);
   border: 1px solid var(--border);
@@ -820,28 +875,88 @@ body {
 }
 
 .deal-legs {
-  display: grid;
-  gap: 6px;
-  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
   background: var(--surface-muted);
   border-radius: 12px;
   font-size: 13px;
 }
 
 .deal-leg {
-  display: flex;
-  justify-content: space-between;
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) 114px;
   align-items: center;
   gap: 8px;
 }
 
-.leg-dir {
+.deal-leg + .deal-leg {
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.leg-tag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 22px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.leg-tag-out {
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+.leg-tag-ret {
+  background: var(--violet-soft);
+  color: var(--violet);
+}
+
+.leg-main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.leg-date {
   font-weight: 700;
   color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+
+.leg-airline {
+  font-size: 12px;
+  color: var(--text-soft);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.leg-right {
+  width: 114px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
 }
 
 .leg-time {
+  font-size: 12px;
   font-weight: 700;
+  white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
 
@@ -849,13 +964,66 @@ body {
   color: var(--emerald);
 }
 
-.deal-meta {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 6px;
+.leg-price {
   font-size: 12px;
-  color: var(--text-soft);
+  font-weight: 800;
+  color: var(--text);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (min-width: 600px) {
+  .deal-legs,
+  .hero-legs {
+    padding: 10px 12px;
+  }
+
+  .deal-leg {
+    grid-template-columns: 34px minmax(0, 1fr) 128px;
+    gap: 10px;
+  }
+
+  .deal-leg.has-price {
+    grid-template-columns: 34px minmax(0, 1fr) 232px;
+  }
+
+  .leg-tag {
+    width: 34px;
+  }
+
+  .leg-main {
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .leg-date {
+    width: 122px;
+    flex-shrink: 0;
+  }
+
+  .leg-airline {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .leg-right {
+    width: auto;
+    flex-direction: row;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 12px;
+  }
+
+  .leg-time {
+    width: 128px;
+    text-align: right;
+  }
+
+  .leg-price {
+    width: 92px;
+    text-align: right;
+  }
 }
 
 .deal-actions {
@@ -865,9 +1033,10 @@ body {
 }
 
 .deal-actions .btn {
-  flex: 1;
-  min-width: 115px;
-  padding: 9px 10px;
+  flex: 1 1 180px;
+  min-width: 0;
+  min-height: 38px;
+  padding: 8px 12px;
 }
 
 .empty-state {

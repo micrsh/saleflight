@@ -1,5 +1,5 @@
-const CACHE_NAME = 'saleflight-shell-v8';
-const DATA_CACHE = 'saleflight-data-v8';
+const CACHE_NAME = 'saleflight-shell-v9';
+const DATA_CACHE = 'saleflight-data-v9';
 
 const APP_SHELL = [
   '/',

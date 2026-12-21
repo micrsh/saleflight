@@ -23,6 +23,54 @@ const WEEKEND_SCHEDULES = [
 const ALLOWED_OUTBOUND_DAYS = [4, 5]; // Thứ 5, Thứ 6
 const ALLOWED_RETURN_DAYS = [0, 1, 2]; // Chủ Nhật, Thứ 2, Thứ 3
 
+// Trang đặt vé chính thức của từng hãng hàng không (fallback client cho dữ liệu cũ trên Firebase)
+const AIRLINE_BOOKING_URLS = {
+  VJ: 'https://www.vietjetair.com/vi',
+  VZ: 'https://www.vietjetair.com/vi',
+  FD: 'https://www.airasia.com/vi/vn',
+  AK: 'https://www.airasia.com/vi/vn',
+  SL: 'https://www.lionairthai.com/en/',
+  DD: 'https://www.nokair.com/',
+  VN: 'https://www.vietnamairlines.com/vn/vi/home',
+  TG: 'https://www.thaiairways.com/en_VN/index.page',
+  PG: 'https://www.bangkokair.com/',
+  QH: 'https://www.bambooairways.com/vn/vi/home',
+  VU: 'https://www.vietravelairlines.com/vn/vi',
+  BL: 'https://www.pacificairlines.com/vn/vi/',
+  TR: 'https://www.flyscoot.com/vi',
+  SQ: 'https://www.singaporeair.com/vi_VN/vn/home',
+  MH: 'https://www.malaysiaairlines.com/vn/en/home.html',
+  OD: 'https://www.batikair.com.my/',
+  WE: 'https://www.thaiairways.com/en_VN/index.page',
+  '5J': 'https://www.cebupacificair.com/en-VN/',
+  FZ: 'https://www.flydubai.com/en/',
+  PR: 'https://www.philippineairlines.com/',
+  CX: 'https://www.cathaypacific.com/cx/vi_VN.html',
+  CI: 'https://www.china-airlines.com/vn/vi',
+  BR: 'https://www.evaair.com/vi-vn/index.html',
+  KE: 'https://www.koreanair.com/',
+  OZ: 'https://flyasiana.com/',
+  QR: 'https://www.qatarairways.com/vi-vn/homepage.html',
+  EK: 'https://www.emirates.com/vn/vietnamese/',
+  EY: 'https://www.etihad.com/en-vn/',
+  '6E': 'https://www.goindigo.in/',
+  K6: 'https://www.cambodiaangkorair.com/',
+  QV: 'https://laoairlines.com/',
+  '8M': 'https://maiair.com/',
+};
+
+function getAirlineBookingUrl(code, airlineName = '', precomputedUrl = null) {
+  if (precomputedUrl && typeof precomputedUrl === 'string' && /^https?:\/\//i.test(precomputedUrl)) {
+    return precomputedUrl;
+  }
+  const upper = String(code || '').trim().toUpperCase();
+  if (upper && AIRLINE_BOOKING_URLS[upper]) {
+    return AIRLINE_BOOKING_URLS[upper];
+  }
+  const query = `${airlineName || upper || 'airline'} official website booking`;
+  return `https://www.google.com/search?q=${encodeURIComponent(query)}`;
+}
+
 function buildRtdbNodeUrl(nodePath, forceNetwork = false) {
   const cleanNode = String(nodePath || '').trim().replace(/^\/+|\/+$/g, '');
   const suffix = forceNetwork ? `?t=${Date.now()}` : '';
@@ -234,7 +282,75 @@ function escapeHtml(str) {
 }
 
 function getEffectivePrice(deal) {
-  return deal.liveVerification?.verifiedPriceVnd || deal.priceVnd;
+  return deal.priceVnd;
+}
+
+function buildBookingActionsHtml(deal, { variant = 'card' } = {}) {
+  const isMixed = deal.dealType === 'mixed_oneway' && deal.outboundLeg && deal.returnLeg;
+  const btnClass = variant === 'hero' ? 'btn btn-hero-main' : 'btn btn-primary';
+  const btnAltClass = variant === 'hero' ? 'btn btn-hero-sub' : 'btn btn-primary';
+
+  if (isMixed) {
+    const out = deal.outboundLeg;
+    const ret = deal.returnLeg;
+    const outUrl = getAirlineBookingUrl(out.airlineCode, out.airlineName, out.links?.airline);
+    const retUrl = getAirlineBookingUrl(ret.airlineCode, ret.airlineName, ret.links?.airline);
+
+    if (out.airlineCode && ret.airlineCode && out.airlineCode !== ret.airlineCode) {
+      return `
+        <a class="${btnClass}" href="${escapeHtml(outUrl)}" target="_blank" rel="noopener noreferrer">
+          <span class="btn-text">Đặt chiều đi · ${escapeHtml(out.airlineName)}</span>
+          <span class="btn-arrow" aria-hidden="true">↗</span>
+        </a>
+        <a class="${btnAltClass}" href="${escapeHtml(retUrl)}" target="_blank" rel="noopener noreferrer">
+          <span class="btn-text">Đặt chiều về · ${escapeHtml(ret.airlineName)}</span>
+          <span class="btn-arrow" aria-hidden="true">↗</span>
+        </a>
+      `;
+    }
+
+    const singleName = out.airlineName || deal.airlineName;
+    return `
+      <a class="${btnClass}" href="${escapeHtml(outUrl)}" target="_blank" rel="noopener noreferrer">
+        <span class="btn-text">Đặt tại ${escapeHtml(singleName)}</span>
+        <span class="btn-arrow" aria-hidden="true">↗</span>
+      </a>
+    `;
+  }
+
+  const airlineUrl = getAirlineBookingUrl(deal.airlineCode, deal.airlineName, deal.links?.airline);
+  return `
+    <a class="${btnClass}" href="${escapeHtml(airlineUrl)}" target="_blank" rel="noopener noreferrer">
+      <span class="btn-text">Đặt tại ${escapeHtml(deal.airlineName)}</span>
+      <span class="btn-arrow" aria-hidden="true">↗</span>
+    </a>
+  `;
+}
+
+function renderFlightLegRow({
+  tag,
+  tagType,
+  date,
+  airlineName,
+  time,
+  routeText,
+  isGoodTime,
+  legPriceVnd = null,
+}) {
+  const hasPrice = Number.isFinite(legPriceVnd);
+  return `
+    <div class="deal-leg ${hasPrice ? 'has-price' : ''}">
+      <span class="leg-tag leg-tag-${tagType}">${tag}</span>
+      <div class="leg-main">
+        <span class="leg-date">${formatDateVi(date)}</span>
+        <span class="leg-airline" title="${escapeHtml(airlineName)}">${escapeHtml(airlineName)}</span>
+      </div>
+      <div class="leg-right">
+        <span class="leg-time ${isGoodTime ? 'good' : ''}">${escapeHtml(time || '—')} · ${escapeHtml(routeText)}</span>
+        ${hasPrice ? `<span class="leg-price">${formatVnd(legPriceVnd)}</span>` : ''}
+      </div>
+    </div>
+  `;
 }
 
 function getOneWayLegById(direction, id) {
@@ -398,49 +514,24 @@ function renderHero(filteredDeals) {
   }
 
   const price = getEffectivePrice(best);
-  const isMixed = best.dealType === 'mixed_oneway';
+  const isMixed = best.dealType === 'mixed_oneway' && best.outboundLeg && best.returnLeg;
   const schedule = getDealWeekendSchedule(best);
   const scheduleTag = schedule
     ? schedule.priority
-      ? `★ Ưu tiên ${schedule.label}`
+      ? `★ ${schedule.label}`
       : schedule.label
     : best.tripLabel;
 
-  const badgeText = best.liveVerification
-    ? `✓ Live Google · ${scheduleTag}`
-    : isMixed
-      ? `🧩 Ghép 1 chiều · ${scheduleTag}`
-      : `${scheduleTag} · ${best.destinationAirport}`;
-
   const outAirport = best.destinationAirport;
   const retAirport = best.returnAirport || best.destinationAirport;
+  const outAirlineName = isMixed ? best.outboundLeg.airlineName : best.airlineName;
+  const retAirlineName = isMixed ? best.returnLeg.airlineName : best.airlineName;
 
-  let actionsHtml = '';
-  if (isMixed && best.outboundLeg && best.returnLeg) {
-    actionsHtml = `
-      <a class="btn btn-hero-main" href="${escapeHtml(best.outboundLeg.links.googleFlights)}" target="_blank" rel="noopener noreferrer">
-        Đặt chiều đi (${formatShortVnd(best.outboundLeg.priceVnd)}) ↗
-      </a>
-      <a class="btn btn-hero-main" href="${escapeHtml(best.returnLeg.links.googleFlights)}" target="_blank" rel="noopener noreferrer">
-        Đặt chiều về (${formatShortVnd(best.returnLeg.priceVnd)}) ↗
-      </a>
-    `;
-  } else {
-    const googleUrl = best.liveVerification?.googleFlightsUrl || best.links.googleFlights;
-    actionsHtml = `
-      <a class="btn btn-hero-main" href="${escapeHtml(googleUrl)}" target="_blank" rel="noopener noreferrer">
-        Xem trên Google Flights ↗
-      </a>
-      <a class="btn btn-hero-sub" href="${escapeHtml(best.links.skyscanner)}" target="_blank" rel="noopener noreferrer">
-        Skyscanner ↗
-      </a>
-      ${
-        best.links.aviasales
-          ? `<a class="btn btn-hero-sub" href="${escapeHtml(best.links.aviasales)}" target="_blank" rel="noopener noreferrer">Aviasales ↗</a>`
-          : ''
-      }
-    `;
-  }
+  const badgeText = isMixed
+    ? `Ghép 1 chiều · ${scheduleTag}`
+    : `${scheduleTag} · ${outAirport}`;
+
+  const actionsHtml = buildBookingActionsHtml(best, { variant: 'hero' });
 
   els.heroSection.innerHTML = `
     <div class="hero-top">
@@ -455,21 +546,29 @@ function renderHero(filteredDeals) {
     </div>
     <div class="hero-price-row">
       <span class="hero-price">${formatVnd(price)}</span>
-      <span class="hero-per">/ tổng 2 chiều · ${escapeHtml(best.airlineName)}</span>
+      <span class="hero-per">/ khứ hồi 1 người</span>
     </div>
     <div class="hero-legs">
-      <div class="hero-leg">
-        <span><strong>Đi:</strong> ${formatDateVi(best.departDate)}${
-          isMixed && best.outboundLeg ? ` · ${escapeHtml(best.outboundLeg.airlineName)} (${formatShortVnd(best.outboundLeg.priceVnd)})` : ''
-        }</span>
-        <span><strong>${escapeHtml(best.departTime || '—')}</strong> · SGN → ${escapeHtml(outAirport)}</span>
-      </div>
-      <div class="hero-leg">
-        <span><strong>Về:</strong> ${formatDateVi(best.returnDate)}${
-          isMixed && best.returnLeg ? ` · ${escapeHtml(best.returnLeg.airlineName)} (${formatShortVnd(best.returnLeg.priceVnd)})` : ''
-        }</span>
-        <span><strong>${escapeHtml(best.returnTime || '—')}</strong> · ${escapeHtml(retAirport)} → SGN</span>
-      </div>
+      ${renderFlightLegRow({
+        tag: 'Đi',
+        tagType: 'out',
+        date: best.departDate,
+        airlineName: outAirlineName,
+        time: best.departTime,
+        routeText: `SGN→${outAirport}`,
+        isGoodTime: best.isPreferredOutbound,
+        legPriceVnd: isMixed ? best.outboundLeg.priceVnd : null,
+      })}
+      ${renderFlightLegRow({
+        tag: 'Về',
+        tagType: 'ret',
+        date: best.returnDate,
+        airlineName: retAirlineName,
+        time: best.returnTime,
+        routeText: `${retAirport}→SGN`,
+        isGoodTime: best.isPreferredReturn,
+        legPriceVnd: isMixed ? best.returnLeg.priceVnd : null,
+      })}
     </div>
     <div class="hero-actions">${actionsHtml}</div>
   `;
@@ -544,6 +643,27 @@ function renderOneWayBuilder() {
           ? ` · Đi ${out.bangkokAirport} / Về ${ret.bangkokAirport}`
           : ` · ${out.bangkokAirport}`;
 
+      const outUrl = getAirlineBookingUrl(out.airlineCode, out.airlineName, out.links?.airline);
+      const retUrl = getAirlineBookingUrl(ret.airlineCode, ret.airlineName, ret.links?.airline);
+      const builderActionsHtml =
+        out.airlineCode && ret.airlineCode && out.airlineCode !== ret.airlineCode
+          ? `
+            <a class="btn btn-primary" href="${escapeHtml(outUrl)}" target="_blank" rel="noopener noreferrer">
+              <span class="btn-text">Đặt chiều đi · ${escapeHtml(out.airlineName)}</span>
+              <span class="btn-arrow" aria-hidden="true">↗</span>
+            </a>
+            <a class="btn btn-primary" href="${escapeHtml(retUrl)}" target="_blank" rel="noopener noreferrer">
+              <span class="btn-text">Đặt chiều về · ${escapeHtml(ret.airlineName)}</span>
+              <span class="btn-arrow" aria-hidden="true">↗</span>
+            </a>
+          `
+          : `
+            <a class="btn btn-primary" href="${escapeHtml(outUrl)}" target="_blank" rel="noopener noreferrer">
+              <span class="btn-text">Đặt tại ${escapeHtml(out.airlineName)}</span>
+              <span class="btn-arrow" aria-hidden="true">↗</span>
+            </a>
+          `;
+
       els.builderSummary.innerHTML = `
         <div class="builder-summary-top">
           <div>
@@ -552,16 +672,9 @@ function renderOneWayBuilder() {
               (${escapeHtml(label)}${mixedAirportNote}${isIdeal ? ' · Giờ đẹp' : ''})
             </span>
           </div>
-          <span class="badge badge-mix">Tổng 2 vé 1 chiều</span>
+          <span class="badge badge-mix">Tổng 2 chiều</span>
         </div>
-        <div class="deal-actions">
-          <a class="btn btn-primary" href="${escapeHtml(out.links.googleFlights)}" target="_blank" rel="noopener noreferrer">
-            Đặt chiều đi (${formatShortVnd(out.priceVnd)}) ↗
-          </a>
-          <a class="btn btn-primary" href="${escapeHtml(ret.links.googleFlights)}" target="_blank" rel="noopener noreferrer">
-            Đặt chiều về (${formatShortVnd(ret.priceVnd)}) ↗
-          </a>
-        </div>
+        <div class="deal-actions">${builderActionsHtml}</div>
       `;
     }
   } else {
@@ -729,9 +842,11 @@ function renderDeals(deals) {
     .map((deal) => {
       const price = getEffectivePrice(deal);
       const isUnderMax = state.maxPriceVnd > 0 && price <= state.maxPriceVnd;
-      const isMixed = deal.dealType === 'mixed_oneway';
+      const isMixed = deal.dealType === 'mixed_oneway' && deal.outboundLeg && deal.returnLeg;
       const outAirport = deal.destinationAirport;
       const retAirport = deal.returnAirport || deal.destinationAirport;
+      const outAirlineName = isMixed ? deal.outboundLeg.airlineName : deal.airlineName;
+      const retAirlineName = isMixed ? deal.returnLeg.airlineName : deal.airlineName;
       const schedule = getDealWeekendSchedule(deal);
 
       const scheduleBadge = schedule
@@ -741,100 +856,45 @@ function renderDeals(deals) {
         : `<span class="badge">${escapeHtml(deal.tripLabel)}</span>`;
 
       const airportBadge = deal.isMixedAirport
-        ? `<span class="badge badge-mix">${escapeHtml(outAirport)} / ${escapeHtml(retAirport)}</span>`
+        ? `<span class="badge badge-mix">${escapeHtml(outAirport)}/${escapeHtml(retAirport)}</span>`
         : `<span class="badge ${outAirport === 'DMK' ? 'badge-dmk' : 'badge-bkk'}">${escapeHtml(outAirport)}</span>`;
 
-      let actionsHtml = '';
-      if (isMixed && deal.outboundLeg && deal.returnLeg) {
-        actionsHtml = `
-          <a class="btn btn-primary" href="${escapeHtml(deal.outboundLeg.links.googleFlights)}" target="_blank" rel="noopener noreferrer">
-            Đặt chiều đi (${formatShortVnd(deal.outboundLeg.priceVnd)}) ↗
-          </a>
-          <a class="btn btn-primary" href="${escapeHtml(deal.returnLeg.links.googleFlights)}" target="_blank" rel="noopener noreferrer">
-            Đặt chiều về (${formatShortVnd(deal.returnLeg.priceVnd)}) ↗
-          </a>
-          <a class="btn btn-ghost" href="${escapeHtml(deal.outboundLeg.links.skyscanner)}" target="_blank" rel="noopener noreferrer">
-            Skyscanner đi ↗
-          </a>
-          <a class="btn btn-ghost" href="${escapeHtml(deal.returnLeg.links.skyscanner)}" target="_blank" rel="noopener noreferrer">
-            Skyscanner về ↗
-          </a>
-        `;
-      } else {
-        const googleUrl = deal.liveVerification?.googleFlightsUrl || deal.links.googleFlights;
-        actionsHtml = `
-          <a class="btn btn-primary" href="${escapeHtml(googleUrl)}" target="_blank" rel="noopener noreferrer">
-            Google Flights ↗
-          </a>
-          <a class="btn btn-ghost" href="${escapeHtml(deal.links.skyscanner)}" target="_blank" rel="noopener noreferrer">
-            Skyscanner ↗
-          </a>
-          ${
-            deal.links.aviasales
-              ? `<a class="btn btn-ghost" href="${escapeHtml(deal.links.aviasales)}" target="_blank" rel="noopener noreferrer">Aviasales ↗</a>`
-              : ''
-          }
-        `;
-      }
+      const actionsHtml = buildBookingActionsHtml(deal, { variant: 'card' });
 
       return `
         <article class="deal-card ${isUnderMax ? 'under-target' : ''}">
           <div class="deal-head">
-            <div class="deal-price-wrap">
-              <span class="deal-price">${formatVnd(price)}</span>
-              ${
-                deal.liveVerification
-                  ? `<span class="deal-live-note">✓ Giá live Google Flights (cache: ${formatVnd(deal.priceVnd)})</span>`
-                  : isMixed && deal.outboundLeg && deal.returnLeg
-                    ? `<span class="deal-live-note">🧩 Đi ${formatVnd(deal.outboundLeg.priceVnd)} + Về ${formatVnd(deal.returnLeg.priceVnd)}</span>`
-                    : ''
-              }
-            </div>
+            <span class="deal-price">${formatVnd(price)}</span>
             <div class="deal-badges">
               ${scheduleBadge}
-              ${isMixed ? '<span class="badge badge-mix">Ghép 2 vé 1 chiều</span>' : ''}
               ${airportBadge}
+              ${isMixed ? '<span class="badge badge-mix">Ghép 1 chiều</span>' : ''}
               ${deal.isIdealTime ? '<span class="badge badge-ideal">Giờ đẹp</span>' : ''}
               ${deal.isDirect ? '<span class="badge">Bay thẳng</span>' : `<span class="badge">${deal.transfers + deal.returnTransfers} dừng</span>`}
             </div>
           </div>
 
-          <div class="deal-legs">
-            <div class="deal-leg">
-              <div>
-                <div class="leg-dir">Đi: ${formatDateVi(deal.departDate)}</div>
-                ${
-                  isMixed && deal.outboundLeg
-                    ? `<div class="leg-breakdown">${escapeHtml(deal.outboundLeg.airlineName)}${
-                        deal.outboundLeg.flightNumber ? ` (${escapeHtml(deal.outboundLeg.flightNumber)})` : ''
-                      } · ${formatVnd(deal.outboundLeg.priceVnd)}</div>`
-                    : ''
-                }
-              </div>
-              <span class="leg-time ${deal.isPreferredOutbound ? 'good' : ''}">
-                ${escapeHtml(deal.departTime || 'Chưa rõ giờ')} · SGN → ${escapeHtml(outAirport)}
-              </span>
-            </div>
-            <div class="deal-leg">
-              <div>
-                <div class="leg-dir">Về: ${formatDateVi(deal.returnDate)}</div>
-                ${
-                  isMixed && deal.returnLeg
-                    ? `<div class="leg-breakdown">${escapeHtml(deal.returnLeg.airlineName)}${
-                        deal.returnLeg.flightNumber ? ` (${escapeHtml(deal.returnLeg.flightNumber)})` : ''
-                      } · ${formatVnd(deal.returnLeg.priceVnd)}</div>`
-                    : ''
-                }
-              </div>
-              <span class="leg-time ${deal.isPreferredReturn ? 'good' : ''}">
-                ${escapeHtml(deal.returnTime || 'Chưa rõ giờ')} · ${escapeHtml(retAirport)} → SGN
-              </span>
-            </div>
-          </div>
-
-          <div class="deal-meta">
-            <span><strong>${escapeHtml(deal.airlineName)}</strong>${!isMixed && deal.flightNumber ? ` (${escapeHtml(deal.flightNumber)})` : ''}</span>
-            <span>${escapeHtml(deal.destinationLabel)}</span>
+          <div class="deal-legs ${isMixed ? 'has-leg-price' : ''}">
+            ${renderFlightLegRow({
+              tag: 'Đi',
+              tagType: 'out',
+              date: deal.departDate,
+              airlineName: outAirlineName,
+              time: deal.departTime,
+              routeText: `SGN→${outAirport}`,
+              isGoodTime: deal.isPreferredOutbound,
+              legPriceVnd: isMixed ? deal.outboundLeg.priceVnd : null,
+            })}
+            ${renderFlightLegRow({
+              tag: 'Về',
+              tagType: 'ret',
+              date: deal.returnDate,
+              airlineName: retAirlineName,
+              time: deal.returnTime,
+              routeText: `${retAirport}→SGN`,
+              isGoodTime: deal.isPreferredReturn,
+              legPriceVnd: isMixed ? deal.returnLeg.priceVnd : null,
+            })}
           </div>
 
           <div class="deal-actions">${actionsHtml}</div>
@@ -900,13 +960,13 @@ function renderOneWayList(legs) {
             })()
           : '';
 
+      const airlineUrl = getAirlineBookingUrl(leg.airlineCode, leg.airlineName, leg.links?.airline);
+      const isOutbound = leg.direction === 'outbound';
+
       return `
         <article class="deal-card ${isSelected ? 'selected-leg' : ''}">
           <div class="deal-head">
-            <div class="deal-price-wrap">
-              <span class="deal-price">${formatVnd(leg.priceVnd)}</span>
-              <span class="deal-live-note">1 chiều · ${escapeHtml(leg.origin)} → ${escapeHtml(leg.destination)}</span>
-            </div>
+            <span class="deal-price">${formatVnd(leg.priceVnd)}</span>
             <div class="deal-badges">
               <span class="badge ${airportClass}">${escapeHtml(leg.bangkokAirport)}</span>
               ${leg.isPreferredTime ? '<span class="badge badge-ideal">Giờ đẹp</span>' : ''}
@@ -916,17 +976,15 @@ function renderOneWayList(legs) {
           </div>
 
           <div class="deal-legs">
-            <div class="deal-leg">
-              <span class="leg-dir">${formatDateVi(leg.date)}</span>
-              <span class="leg-time ${leg.isPreferredTime ? 'good' : ''}">
-                ${escapeHtml(leg.time || 'Chưa rõ giờ')} · ${escapeHtml(leg.origin)} → ${escapeHtml(leg.destination)}
-              </span>
-            </div>
-          </div>
-
-          <div class="deal-meta">
-            <span><strong>${escapeHtml(leg.airlineName)}</strong>${leg.flightNumber ? ` (${escapeHtml(leg.flightNumber)})` : ''}</span>
-            <span>${escapeHtml(leg.bangkokLabel)}</span>
+            ${renderFlightLegRow({
+              tag: isOutbound ? 'Đi' : 'Về',
+              tagType: isOutbound ? 'out' : 'ret',
+              date: leg.date,
+              airlineName: leg.airlineName,
+              time: leg.time,
+              routeText: `${leg.origin}→${leg.destination}`,
+              isGoodTime: leg.isPreferredTime,
+            })}
           </div>
 
           <div class="deal-actions">
@@ -936,19 +994,17 @@ function renderOneWayList(legs) {
               data-pick-leg="${escapeHtml(leg.id)}"
               data-pick-dir="${escapeHtml(leg.direction)}"
             >
-              ${
+              <span class="btn-text">${
                 isSelected
                   ? '✓ Đang chọn (Bỏ chọn)'
-                  : leg.direction === 'outbound'
+                  : isOutbound
                     ? '+ Chọn làm chiều đi'
                     : '+ Chọn làm chiều về'
-              }
+              }</span>
             </button>
-            <a class="btn btn-ghost" href="${escapeHtml(leg.links.googleFlights)}" target="_blank" rel="noopener noreferrer">
-              Google Flights ↗
-            </a>
-            <a class="btn btn-ghost" href="${escapeHtml(leg.links.skyscanner)}" target="_blank" rel="noopener noreferrer">
-              Skyscanner ↗
+            <a class="btn btn-ghost" href="${escapeHtml(airlineUrl)}" target="_blank" rel="noopener noreferrer">
+              <span class="btn-text">Đặt tại ${escapeHtml(leg.airlineName)}</span>
+              <span class="btn-arrow" aria-hidden="true">↗</span>
             </a>
           </div>
         </article>
@@ -1059,6 +1115,7 @@ function getZaloSentNotifications() {
     .filter((item) => item && item.zaloStatus === 'sent')
     .map((item) => ({
       id: item.id,
+      type: item.type || 'first_milestone',
       createdAt: item.createdAt,
       messageText: item.messageText || formatZaloFallbackText(item),
       unread: !state.readNotificationIds.has(item.id),
@@ -1109,12 +1166,18 @@ function renderNotificationsCenter(items) {
 
   els.notificationFeedList.innerHTML = items
     .map(
-      (item) => `
+      (item) => {
+        const typeBadge =
+          item.type === 'cron_update'
+            ? '<span class="badge">🔄 Cập nhật giá</span>'
+            : '<span class="badge badge-priority">🔥 Deal HOT</span>';
+        return `
         <article class="notif-card ${item.unread ? 'is-unread' : ''}" data-notif-card="${escapeHtml(item.id)}">
           <div class="notif-head">
             <div class="notif-badges">
               ${item.unread ? '<span class="notif-unread-dot" title="Chưa đọc"></span>' : ''}
               <span class="badge badge-zalo">🤖 Zalo Bot</span>
+              ${typeBadge}
             </div>
             <span class="notif-time">${escapeHtml(formatDateTimeVi(item.createdAt))}</span>
           </div>
@@ -1130,7 +1193,8 @@ function renderNotificationsCenter(items) {
             }
           </div>
         </article>
-      `
+      `;
+      }
     )
     .join('');
 }
