@@ -1,0 +1,24 @@
+{
+  "defaultMonth": "2027-03",
+  "updatedAt": "2026-12-22T16:34:56.895Z",
+  "quota": {
+    "planName": "Demo Mode",
+    "searchesPerMonth": 250,
+    "thisMonthUsage": 12,
+    "totalSearchesLeft": 238,
+    "checkedAt": "2026-12-22T16:34:56.895Z"
+  },
+  "months": {
+    "2027-03": {
+      "monthKey": "2027-03",
+      "monthLabel": "Tháng 3/2027",
+      "updatedAt": "2026-12-22T16:34:56.895Z",
+      "calendarUpdatedAt": "2026-12-22T16:34:56.895Z",
+      "bestPriceVnd": 2110000,
+      "minIdealDirectVnd": 2110000,
+      "dealsCount": 144,
+      "weekendCount": 4,
+      "isDemo": true
+    }
+  }
+}

@@ -3,19 +3,16 @@
     ".read": false,
     ".write": false,
     "saleflight": {
-      "meta": {
+      "index": {
         ".read": true
       },
-      "deals": {
-        ".read": true
-      },
-      "oneWay": {
+      "months": {
         ".read": true
       },
       "history": {
         ".read": true
       },
-      "notifications": {
+      "partnerPrices": {
         ".read": true
       },
       "private": {

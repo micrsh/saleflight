@@ -1,0 +1,106 @@
+{
+  "out_2027-03-05_SGN_DMK_0815_FD651": {
+    "fetchedAt": "2026-12-22T16:34:56.895Z",
+    "expiresAt": "2026-12-23T16:34:56.896Z",
+    "cachedBySerpApi": false,
+    "isDemo": true,
+    "options": [
+      {
+        "bookWith": "Trip.com",
+        "isAirline": false,
+        "priceVnd": 1032000,
+        "url": "https://vn.trip.com/flights/",
+        "domain": "trip.com",
+        "logoUrl": "https://www.google.com/s2/favicons?domain=trip.com&sz=64",
+        "optionTitle": "",
+        "baggagePrices": [
+          "7kg xách tay"
+        ]
+      },
+      {
+        "bookWith": "Traveloka",
+        "isAirline": false,
+        "priceVnd": 1075000,
+        "url": "https://www.traveloka.com/vi-vn/flight",
+        "domain": "traveloka.com",
+        "logoUrl": "https://www.google.com/s2/favicons?domain=traveloka.com&sz=64",
+        "optionTitle": "",
+        "baggagePrices": [
+          "7kg xách tay"
+        ]
+      },
+      {
+        "bookWith": "Agoda",
+        "isAirline": false,
+        "priceVnd": 1105000,
+        "url": "https://www.agoda.com/vi-vn/flights",
+        "domain": "agoda.com",
+        "logoUrl": "https://www.google.com/s2/favicons?domain=agoda.com&sz=64",
+        "optionTitle": "",
+        "baggagePrices": []
+      },
+      {
+        "bookWith": "Gotogate",
+        "isAirline": false,
+        "priceVnd": 1145000,
+        "url": "https://www.gotogate.com/",
+        "domain": "gotogate.com",
+        "logoUrl": "https://www.google.com/s2/favicons?domain=gotogate.com&sz=64",
+        "optionTitle": "",
+        "baggagePrices": []
+      }
+    ]
+  },
+  "ret_2027-03-07_DMK_SGN_1945_FD658": {
+    "fetchedAt": "2026-12-22T16:34:56.895Z",
+    "expiresAt": "2026-12-23T16:34:56.897Z",
+    "cachedBySerpApi": false,
+    "isDemo": true,
+    "options": [
+      {
+        "bookWith": "Trip.com",
+        "isAirline": false,
+        "priceVnd": 1062000,
+        "url": "https://vn.trip.com/flights/",
+        "domain": "trip.com",
+        "logoUrl": "https://www.google.com/s2/favicons?domain=trip.com&sz=64",
+        "optionTitle": "",
+        "baggagePrices": [
+          "7kg xách tay"
+        ]
+      },
+      {
+        "bookWith": "Traveloka",
+        "isAirline": false,
+        "priceVnd": 1105000,
+        "url": "https://www.traveloka.com/vi-vn/flight",
+        "domain": "traveloka.com",
+        "logoUrl": "https://www.google.com/s2/favicons?domain=traveloka.com&sz=64",
+        "optionTitle": "",
+        "baggagePrices": [
+          "7kg xách tay"
+        ]
+      },
+      {
+        "bookWith": "Agoda",
+        "isAirline": false,
+        "priceVnd": 1135000,
+        "url": "https://www.agoda.com/vi-vn/flights",
+        "domain": "agoda.com",
+        "logoUrl": "https://www.google.com/s2/favicons?domain=agoda.com&sz=64",
+        "optionTitle": "",
+        "baggagePrices": []
+      },
+      {
+        "bookWith": "Gotogate",
+        "isAirline": false,
+        "priceVnd": 1175000,
+        "url": "https://www.gotogate.com/",
+        "domain": "gotogate.com",
+        "logoUrl": "https://www.google.com/s2/favicons?domain=gotogate.com&sz=64",
+        "optionTitle": "",
+        "baggagePrices": []
+      }
+    ]
+  }
+}

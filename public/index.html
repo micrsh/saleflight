@@ -3,15 +3,15 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <title>Saleflight — Săn vé SGN ↔ BKK/DMK 2027</title>
+    <title>Saleflight — Săn vé cuối tuần SGN ↔ BKK/DMK</title>
     <meta
       name="description"
-      content="PWA săn vé máy bay giá rẻ nhất TP.HCM (SGN) ↔ Bangkok (BKK & DMK) năm 2027 — so sánh vé khứ hồi, tự động ghép 2 vé 1 chiều và tự ghép combo."
+      content="PWA săn vé máy bay cuối tuần T6 → CN giá rẻ chặng TP.HCM (SGN) ↔ Bangkok (BKK & DMK) từ Google Flights qua SerpApi, kèm lịch giá tháng và so sánh giá đối tác."
     />
     <meta name="theme-color" content="#0284c7" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
-    <meta name="apple-mobile-web-app-title" content="Saleflight 2027" />
+    <meta name="apple-mobile-web-app-title" content="Saleflight" />
 
     <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
@@ -25,25 +25,20 @@
         <div class="brand">
           <div class="brand-icon" aria-hidden="true">✈</div>
           <div>
-            <h1>Saleflight 2027</h1>
-            <p class="brand-sub">SGN ↔ BKK &amp; DMK · Vé rẻ cuối tuần</p>
+            <h1>Saleflight</h1>
+            <p class="brand-sub">SGN ↔ BKK &amp; DMK · Cuối tuần T6 → CN</p>
           </div>
         </div>
         <div class="topbar-actions">
           <span id="offlineBadge" class="status-pill status-offline hidden">Offline</span>
           <button
-            id="notifyNavBtn"
-            class="btn btn-sm btn-ghost btn-notify-nav"
+            id="quotaBadge"
+            class="quota-pill"
             type="button"
-            title="Xem thông báo Zalo Bot"
-            aria-label="Xem thông báo"
-            aria-haspopup="dialog"
-            aria-controls="notificationModal"
-            aria-expanded="false"
+            title="Số lượt SerpApi còn lại trong tháng (bấm để kiểm tra lại miễn phí)"
           >
-            <span aria-hidden="true">🔔</span>
-            <span class="notify-btn-label">Thông báo</span>
-            <span id="notifyUnreadBadge" class="unread-badge hidden">0</span>
+            <span aria-hidden="true">⚡</span>
+            <span id="quotaBadgeText">Quota: --/250</span>
           </button>
           <button id="installBtn" class="btn btn-sm btn-primary hidden" type="button">
             + Cài App
@@ -53,59 +48,79 @@
     </header>
 
     <main class="container main-content">
-      <!-- Demo / Update Notice -->
+      <!-- Demo Notice -->
       <section id="demoBanner" class="banner banner-warn hidden" role="status">
         <div>
           <strong>Chế độ xem thử (Dữ liệu mẫu):</strong>
-          Thêm <code>TRAVELPAYOUTS_TOKEN</code> vào GitHub Secrets (xem <code>readme.md</code>) để tự động quét giá thật năm 2027.
+          Thêm <code>SERPAPI_API_KEY</code> vào Vercel / <code>.env</code> (xem <code>readme.md</code>) để quét giá thực tế từ Google Flights.
         </div>
       </section>
 
-      <div class="meta-bar">
-        <div class="meta-info">
-          <span id="lastUpdatedText">Đang tải dữ liệu...</span>
-          <span id="dataCoverageText" class="meta-muted"></span>
+      <!-- Month Picker + Meta / Sync Bar -->
+      <section class="month-bar" aria-label="Chọn tháng theo dõi và đồng bộ">
+        <div class="month-nav">
+          <button id="prevMonthBtn" class="btn btn-xs btn-ghost month-arrow" type="button" aria-label="Tháng trước">
+            ‹
+          </button>
+          <select id="monthSelect" class="month-select" aria-label="Chọn tháng săn vé"></select>
+          <button id="nextMonthBtn" class="btn btn-xs btn-ghost month-arrow" type="button" aria-label="Tháng sau">
+            ›
+          </button>
         </div>
-        <button
-          id="syncFlightsBtn"
-          class="btn btn-xs btn-ghost btn-sync"
-          type="button"
-          title="Quét và đồng bộ giá vé mới nhất ngay lập tức"
-        >
-          <span class="sync-icon" aria-hidden="true">↻</span>
-          <span id="syncBtnLabel">Đồng bộ</span>
-        </button>
-      </div>
 
-      <!-- Ticket Mode Switcher -->
+        <div class="meta-bar">
+          <div class="meta-info">
+            <span id="lastUpdatedText">Đang tải dữ liệu...</span>
+            <span id="dataCoverageText" class="meta-muted"></span>
+          </div>
+          <button
+            id="syncFlightsBtn"
+            class="btn btn-xs btn-ghost btn-sync"
+            type="button"
+            title="Đồng bộ vé T6 → CN mới nhất từ SerpApi"
+          >
+            <span class="sync-icon" aria-hidden="true">↻</span>
+            <span id="syncBtnLabel">Đồng bộ</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- Ticket Mode Switcher (2 main tabs) -->
       <section class="mode-bar" aria-label="Chọn chế độ săn vé">
         <div class="pill-row" id="ticketModeFilters">
-          <button type="button" class="pill pill-mode active" data-mode="all">
-            Rẻ nhất (Khứ hồi + Ghép 1 chiều)
-          </button>
-          <button type="button" class="pill pill-mode" data-mode="mixed_oneway">
-            Ghép 2 vé 1 chiều
-          </button>
-          <button type="button" class="pill pill-mode" data-mode="roundtrip">
-            Khứ hồi cùng hãng
+          <button type="button" class="pill pill-mode active" data-mode="combo">
+            Combo T6 → CN
           </button>
           <button type="button" class="pill pill-mode" data-mode="oneway">
-            Vé 1 chiều (Tự ghép)
+            🧩 Tự ghép 1 chiều
           </button>
         </div>
       </section>
 
-      <!-- Hero Best Deal (Combo / Roundtrip mode) -->
+      <!-- Empty Month CTA (when selected month has no backup data yet) -->
+      <section id="emptyMonthPanel" class="panel empty-month-panel hidden" aria-label="Tháng chưa có dữ liệu">
+        <div class="empty-month-inner">
+          <h2 id="emptyMonthTitle" class="section-title">Chưa có dữ liệu tháng này</h2>
+          <p id="emptyMonthDesc" class="section-sub">
+            Tháng này chưa từng được tải về bộ nhớ backup. Chuyển qua lại các tháng đã có dấu ✓ tốn 0 quota.
+          </p>
+          <button id="fetchEmptyMonthBtn" type="button" class="btn btn-primary">
+            ↻ Tải dữ liệu tháng này
+          </button>
+        </div>
+      </section>
+
+      <!-- Hero Best Deal (Combo mode) -->
       <section id="heroSection" class="hero-card" aria-label="Vé rẻ nhất khớp tiêu chí">
-        <div class="skeleton-box">Đang tìm vé rẻ nhất năm 2027...</div>
+        <div class="skeleton-box">Đang tìm vé cuối tuần T6 → CN rẻ nhất...</div>
       </section>
 
       <!-- Manual One-Way Combo Builder (Visible in One-Way mode) -->
       <section id="oneWayBuilder" class="panel builder-panel hidden" aria-label="Tự ghép 2 vé 1 chiều">
         <div class="panel-header">
           <div>
-            <h2 class="section-title">🧩 Tự ghép 2 vé 1 chiều</h2>
-            <p class="section-sub">Chọn 1 chuyến đi + 1 chuyến về bất kỳ (khác hãng / khác sân bay đều được)</p>
+            <h2 class="section-title">🧩 Tự ghép 2 vé 1 chiều (T6 → CN)</h2>
+            <p class="section-sub">Chọn 1 chuyến đi Thứ 6 + 1 chuyến về Chủ Nhật bất kỳ (khác hãng / khác sân bay đều được)</p>
           </div>
           <button id="clearBuilderBtn" type="button" class="btn-link hidden">Xóa lựa chọn</button>
         </div>
@@ -118,16 +133,39 @@
         <div id="builderSummary" class="builder-summary hidden"></div>
       </section>
 
-      <!-- 2027 Monthly Heatmap -->
-      <section id="monthSection" class="panel" aria-label="Lịch giá 12 tháng năm 2027">
+      <!-- Monthly Price Calendar (Google Flights Calendar API) -->
+      <section id="calendarSection" class="panel" aria-label="Lịch giá tháng">
         <div class="panel-header">
           <div>
-            <h2 class="section-title">Lịch giá năm 2027</h2>
-            <p class="section-sub" id="monthGridSub">Bấm vào tháng để lọc nhanh · Màu xanh là giá thấp nhất</p>
+            <h2 class="section-title" id="calendarHeading">Lịch giá tháng</h2>
+            <p class="section-sub" id="calendarSub">
+              Giá khứ hồi 2 đêm thấp nhất từng ngày · Bấm ngày <strong>T6</strong> để lọc nhanh cuối tuần
+            </p>
           </div>
-          <button id="clearMonthBtn" class="btn-link hidden" type="button">Xem cả 12 tháng</button>
+          <div class="calendar-header-actions">
+            <button id="clearWeekendBtn" class="btn-link hidden" type="button">Xem cả tháng</button>
+            <button
+              id="refreshCalendarBtn"
+              class="btn btn-xs btn-ghost"
+              type="button"
+              title="Làm mới lịch giá tháng bằng Google Flights Calendar API (1 quota, cache 7 ngày)"
+            >
+              ↻ Lịch giá
+            </button>
+          </div>
         </div>
-        <div id="monthGrid" class="month-grid"></div>
+
+        <div class="calendar-weekdays" aria-hidden="true">
+          <span>T2</span>
+          <span>T3</span>
+          <span>T4</span>
+          <span>T5</span>
+          <span class="cal-wd-fri">T6</span>
+          <span>T7</span>
+          <span>CN</span>
+        </div>
+        <div id="calendarGrid" class="calendar-grid"></div>
+        <div id="calendarFooter" class="calendar-footer"></div>
       </section>
 
       <!-- Filters -->
@@ -137,32 +175,35 @@
           <span class="filter-label">Chặng 1 chiều</span>
           <div class="pill-row" id="oneWayDirectionFilters">
             <button type="button" class="pill active" data-direction="outbound">
-              ✈ Chiều đi (SGN → BKK/DMK)
+              ✈ Chiều đi T6 (SGN → BKK/DMK)
             </button>
             <button type="button" class="pill" data-direction="return">
-              ↩ Chiều về (BKK/DMK → SGN)
+              ↩ Chiều về CN (BKK/DMK → SGN)
             </button>
           </div>
           <label id="matchSelectedOutboundWrap" class="toggle-chip hidden" style="margin-top: 4px; width: fit-content;">
             <input id="matchSelectedOutboundToggle" type="checkbox" checked />
-            <span id="matchSelectedOutboundText">Chỉ hiện ngày về khớp lịch cuối tuần</span>
+            <span id="matchSelectedOutboundText">Chỉ hiện Chủ Nhật khớp Thứ 6 đã chọn</span>
           </label>
         </div>
 
-        <!-- Weekend / Schedule filter (Combo / Roundtrip modes) -->
-        <div id="weekendScheduleGroup" class="filter-group">
-          <span class="filter-label">Lịch bay</span>
-          <div class="pill-row" id="weekendScheduleFilters">
-            <button type="button" class="pill" data-schedule="all">Tất cả</button>
-            <button type="button" class="pill active" data-schedule="weekend">Cuối tuần</button>
-            <button type="button" class="pill" data-schedule="fri-sun">★ T6 → CN (Ưu tiên)</button>
-            <button type="button" class="pill" data-schedule="thu-sun">T5 → CN</button>
-            <button type="button" class="pill" data-schedule="fri-mon">T6 → T2</button>
-            <button type="button" class="pill" data-schedule="fri-tue">T6 → T3</button>
+        <!-- Weekend filter (per T6->CN weekend in month) -->
+        <div id="weekendFilterGroup" class="filter-group">
+          <span class="filter-label">Tuần cuối tuần (T6 → CN)</span>
+          <div class="pill-row" id="weekendFilters"></div>
+        </div>
+
+        <!-- Combo Kind filter (Combo mode only) -->
+        <div id="comboKindGroup" class="filter-group">
+          <span class="filter-label">Kiểu ghép vé</span>
+          <div class="pill-row" id="comboKindFilters">
+            <button type="button" class="pill active" data-kind="all">Tất cả</button>
+            <button type="button" class="pill" data-kind="same_airline">Cùng hãng</button>
+            <button type="button" class="pill" data-kind="mixed">Ghép khác hãng</button>
           </div>
         </div>
 
-        <!-- Quick Max Price filter (Combo / Roundtrip modes) -->
+        <!-- Quick Max Price filter (Combo mode only) -->
         <div id="maxPriceGroup" class="filter-group">
           <span class="filter-label">Mức giá tối đa</span>
           <div class="pill-row" id="maxPriceFilters">
@@ -191,10 +232,6 @@
             <input id="idealTimeToggle" type="checkbox" checked />
             <span id="idealTimeLabel">Giờ đẹp (Đi 05–14h · Về 15–24h)</span>
           </label>
-          <label class="toggle-chip">
-            <input id="directOnlyToggle" type="checkbox" checked />
-            <span>Chỉ bay thẳng</span>
-          </label>
         </div>
 
         <div class="filter-selects">
@@ -217,18 +254,18 @@
       <!-- Deals / One-way List -->
       <section id="dealsSection" class="deals-section" aria-label="Danh sách vé rẻ">
         <div class="panel-header">
-          <h2 class="section-title" id="dealsHeading">Top deal phù hợp</h2>
+          <h2 class="section-title" id="dealsHeading">Top combo T6 → CN phù hợp</h2>
           <span id="dealsCountBadge" class="count-badge">0 deal</span>
         </div>
         <div id="dealsList" class="deals-list"></div>
       </section>
 
-      <!-- Price Trend Mini Chart -->
+      <!-- Price Trend Mini Chart (Rounded to 100k / 0.1tr) -->
       <section id="historySection" class="panel hidden" aria-label="Biểu đồ xu hướng giá đáy">
         <div class="panel-header">
           <div>
-            <h2 class="section-title">Xu hướng giá đáy theo ngày quét</h2>
-            <p class="section-sub">Theo dõi giá khứ hồi giờ đẹp rẻ nhất qua từng lần cập nhật</p>
+            <h2 class="section-title" id="historyHeading">Xu hướng giá đáy theo ngày quét</h2>
+            <p class="section-sub">Giá khứ hồi giờ đẹp rẻ nhất của tháng (làm tròn bậc 100k để so sánh nhanh)</p>
           </div>
         </div>
         <div id="historyChart" class="history-chart"></div>
@@ -238,57 +275,77 @@
     <footer class="footer">
       <div class="container">
         <p>
-          Giá hiển thị theo <strong>VND</strong> (1 người lớn, giờ địa phương UTC+7). Khi chọn <strong>Ghép 2 vé 1 chiều</strong>, bạn đặt riêng từng chặng trực tiếp trên website hãng bay tương ứng để hưởng mức tổng rẻ nhất.
+          Dữ liệu từ <strong>Google Flights (SerpApi)</strong> theo tiền tệ <strong>VND</strong> (1 người lớn, giờ UTC+7). Bấm <strong>So sánh đại lý</strong> trên từng chiều để xem giá từ các đối tác thứ 3 (cache 24h) hoặc đặt trực tiếp trên website hãng bay.
         </p>
       </div>
     </footer>
 
-    <!-- Notification Popup Modal -->
+    <!-- Confirm Quota Modal -->
     <div
-      id="notificationModal"
-      class="notif-modal hidden"
+      id="confirmQuotaModal"
+      class="app-modal hidden"
       role="dialog"
       aria-modal="true"
-      aria-labelledby="notificationModalTitle"
+      aria-labelledby="confirmModalTitle"
     >
-      <div class="notif-modal-backdrop" data-close-notify-modal></div>
-      <div class="notif-modal-dialog">
-        <div class="notif-modal-header">
+      <div class="app-modal-backdrop" data-close-modal="confirmQuotaModal"></div>
+      <div class="app-modal-dialog app-modal-sm">
+        <div class="app-modal-header">
           <div>
-            <h2 id="notificationModalTitle" class="section-title">🔔 Thông báo Zalo Bot</h2>
-            <p class="section-sub">Lịch sử báo deal HOT &amp; cập nhật giá sau mỗi lần cron job chạy</p>
+            <h2 id="confirmModalTitle" class="section-title">Xác nhận sử dụng quota SerpApi</h2>
+            <p id="confirmModalSub" class="section-sub"></p>
           </div>
-          <div class="notif-modal-header-actions">
-            <button id="markAllReadBtn" type="button" class="btn btn-sm btn-ghost">
-              ✓ Đã đọc hết
-            </button>
-            <button
-              id="closeNotifyModalBtn"
-              type="button"
-              class="btn btn-sm btn-ghost btn-icon-close"
-              aria-label="Đóng thông báo"
-              title="Đóng"
-            >
-              ✕
-            </button>
+          <button
+            type="button"
+            class="btn btn-sm btn-ghost btn-icon-close"
+            data-close-modal="confirmQuotaModal"
+            aria-label="Đóng"
+          >
+            ✕
+          </button>
+        </div>
+        <div class="app-modal-body">
+          <div id="confirmQuotaInfo" class="quota-summary-box"></div>
+          <div id="confirmWarnBox" class="banner banner-warn hidden"></div>
+          <label id="confirmExtraOptionWrap" class="toggle-chip hidden" style="width: 100%; justify-content: flex-start;">
+            <input id="confirmExtraCheckbox" type="checkbox" />
+            <span id="confirmExtraLabel"></span>
+          </label>
+          <div class="modal-actions">
+            <button type="button" class="btn btn-ghost" data-close-modal="confirmQuotaModal">Hủy</button>
+            <button id="confirmProceedBtn" type="button" class="btn btn-primary">Tiếp tục</button>
           </div>
         </div>
+      </div>
+    </div>
 
-        <div class="notif-modal-body">
-          <div class="notif-toolbar">
-            <div class="notify-actions">
-              <button id="enableNotifyBtn" type="button" class="btn btn-sm btn-ghost">
-                🔔 Bật thông báo đẩy
-              </button>
-              <button id="testNotifyBtn" type="button" class="btn btn-sm btn-ghost hidden">
-                Gửi thử trên PWA
-              </button>
-            </div>
-            <span id="notifyCountBadge" class="count-badge">0 tin</span>
+    <!-- Third-Party Partner Prices Modal -->
+    <div
+      id="partnerModal"
+      class="app-modal hidden"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="partnerModalTitle"
+    >
+      <div class="app-modal-backdrop" data-close-modal="partnerModal"></div>
+      <div class="app-modal-dialog">
+        <div class="app-modal-header">
+          <div>
+            <h2 id="partnerModalTitle" class="section-title">🏪 So sánh giá các bên đối tác</h2>
+            <p id="partnerModalSub" class="section-sub"></p>
           </div>
-          <p id="notifyStatusHint" class="notify-hint hidden"></p>
-
-          <div id="notificationFeedList" class="notif-list"></div>
+          <button
+            type="button"
+            class="btn btn-sm btn-ghost btn-icon-close"
+            data-close-modal="partnerModal"
+            aria-label="Đóng"
+          >
+            ✕
+          </button>
+        </div>
+        <div class="app-modal-body">
+          <div id="partnerModalMeta" class="partner-meta-bar"></div>
+          <div id="partnerList" class="partner-list"></div>
         </div>
       </div>
     </div>

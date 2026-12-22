@@ -3,40 +3,41 @@ export const CONFIG = {
     origin: 'SGN',
     originName: 'TP.HCM (Tân Sơn Nhất)',
     destinations: ['BKK', 'DMK'],
+    bangkokGroupParam: 'BKK,DMK',
+    bangkokKgmid: '/m/0fn2g',
     destinationNames: {
       BKK: 'Bangkok (Suvarnabhumi)',
       DMK: 'Bangkok (Don Mueang)',
     },
   },
-  year: 2027,
   currency: 'VND',
+  language: 'vi',
+  country: 'vn',
   timezoneOffsetHours: 7, // UTC+7 (Asia/Ho_Chi_Minh & Asia/Bangkok)
 
-  // Lịch bay cuối tuần được phép (chỉ quét & săn vé theo đúng 4 cặp ngày này)
-  // JS UTC day-of-week: 0=CN, 1=T2, 2=T3, 3=T4, 4=T5, 5=T6, 6=T7
+  // Chỉ quét duy nhất các cặp T6 → CN (2 đêm) trong tháng mục tiêu
   weekend: {
-    allowedOutboundDays: [4, 5], // Thứ 5, Thứ 6
-    allowedReturnDays: [0, 1, 2], // Chủ Nhật, Thứ 2, Thứ 3
-    schedules: [
-      { id: 'fri-sun', label: 'T6 → CN', departDow: 5, returnDow: 0, nights: 2, priority: true },
-      { id: 'thu-sun', label: 'T5 → CN', departDow: 4, returnDow: 0, nights: 3, priority: false },
-      { id: 'fri-mon', label: 'T6 → T2', departDow: 5, returnDow: 1, nights: 3, priority: false },
-      { id: 'fri-tue', label: 'T6 → T3', departDow: 5, returnDow: 2, nights: 4, priority: false },
-    ],
+    departDow: 5, // Thứ 6
+    returnDow: 0, // Chủ Nhật
+    nights: 2,
+    label: 'T6 → CN',
   },
 
-  // Lưu toàn bộ vé lấy được từ API (1–10 đêm), đồng thời gắn nhãn 4 lịch cuối tuần để lọc/ưu tiên
-  preferredNights: [2, 3, 4],
-  minStoredNights: 1,
-  maxStoredNights: 10,
+  // Chính sách quản lý quota & cache backup SerpApi (gói Free: 250 quota/tháng)
+  serpapi: {
+    baseUrl: 'https://serpapi.com',
+    monthlyLimit: 250,
+    flightCacheTtlMs: 60 * 60 * 1000, // 1 giờ (khớp cache server-side SerpApi)
+    calendarCacheTtlMs: 7 * 24 * 60 * 60 * 1000, // 7 ngày cho Calendar API
+    partnerCacheTtlMs: 24 * 60 * 60 * 1000, // 24 giờ cho so sánh đại lý thứ 3
+    syncLockTtlMs: 90 * 1000, // 90 giây chống bấm đúp song song
+    maxConcurrency: 4,
+  },
 
-  // Cấu hình ghép tự động 2 vé 1 chiều (Mix & Match)
-  oneWayCombo: {
-    enabled: true,
-    allowMixedAirports: true, // Cho phép đi BKK về DMK (hoặc ngược lại) nếu rẻ hơn
-    allowMixedAirlines: true, // Cho phép ghép khác hãng (VD: đi Vietjet + về AirAsia)
-    nightsToCombine: [2, 3, 4], // Ghép tự động các cặp 2, 3, 4 đêm (bao gồm 4 lịch cuối tuần lẫn ngày khác)
-    maxCombosStored: 350,
+  // Giới hạn ghép combo tối đa mỗi tháng để dữ liệu nhẹ & mượt trên di động
+  combo: {
+    maxPerWeekendLegs: 24,
+    maxCombosStored: 400,
   },
 
   // Khung giờ bay đẹp mặc định (giờ địa phương UTC+7)
@@ -53,24 +54,10 @@ export const CONFIG = {
     label: '15:00 – 23:59',
   },
 
-  // Ngưỡng giá khứ hồi mục tiêu gợi ý mặc định (VND)
   defaultTargetPriceVnd: 2500000,
+  selectableMonthCount: 12, // Tháng hiện tại + 11 tháng tới
 
-  // Cấu hình gửi thông báo tự động qua Zalo Bot khi quét thấy vé rẻ nhất
-  notifications: {
-    // Mặc định gửi báo khi giá <= ngưỡng này (có thể ghi đè bằng biến môi trường ALERT_TARGET_PRICE_VND)
-    defaultAlertTargetPriceVnd: 2500000,
-    // Chỉ báo "phá đáy mới" nếu rẻ hơn kỷ lục trước tối thiểu số tiền này (tránh spam khi lệch vài nghìn)
-    minPriceDropVnd: 50000,
-    // Số deal rẻ nhất tối đa hiển thị trong 1 tin nhắn thông báo
-    maxDealsInMessage: 3,
-    // Số bản ghi lịch sử thông báo tối đa lưu trong public/data/notifications.json để hiển thị trên PWA
-    maxStoredNotifications: 50,
-    // Base URL mặc định của Zalo Bot Platform API
-    defaultZaloApiBase: 'https://bot-api.zaloplatforms.com',
-  },
-
-  // Bảng tên hãng hàng không phổ biến trên chặng SGN ↔ BKK/DMK
+  // Bảng mã & tên hãng hàng không phổ biến trên chặng SGN ↔ BKK/DMK
   airlines: {
     VJ: 'Vietjet Air',
     VZ: 'Thai Vietjet Air',
@@ -104,6 +91,40 @@ export const CONFIG = {
     K6: 'Air Cambodia',
     QV: 'Lao Airlines',
     '8M': 'Myanmar Airways',
+  },
+
+  // Ánh xạ tên hãng từ Google Flights (tiếng Anh / tiếng Việt) về mã IATA
+  airlineNameToCode: {
+    'vietjet': 'VJ',
+    'vietjet air': 'VJ',
+    'vietjetair': 'VJ',
+    'thai vietjet': 'VZ',
+    'thai vietjet air': 'VZ',
+    'thai airasia': 'FD',
+    'airasia': 'AK',
+    'thai lion air': 'SL',
+    'thai lion mentari': 'SL',
+    'nok air': 'DD',
+    'vietnam airlines': 'VN',
+    'thai airways': 'TG',
+    'thai airways international': 'TG',
+    'bangkok airways': 'PG',
+    'bamboo airways': 'QH',
+    'vietravel airlines': 'VU',
+    'pacific airlines': 'BL',
+    'scoot': 'TR',
+    'singapore airlines': 'SQ',
+    'malaysia airlines': 'MH',
+    'batik air': 'OD',
+    'batik air malaysia': 'OD',
+    'air cambodia': 'K6',
+    'cambodia angkor air': 'K6',
+    'lao airlines': 'QV',
+    'cathay pacific': 'CX',
+    'china airlines': 'CI',
+    'eva air': 'BR',
+    'qatar airways': 'QR',
+    'emirates': 'EK',
   },
 
   // Trang đặt vé chính thức của từng hãng hàng không
@@ -143,22 +164,51 @@ export const CONFIG = {
   },
 };
 
-export function getAirlineName(code) {
-  if (!code) return 'Hãng bay';
-  const upper = String(code).toUpperCase();
-  return CONFIG.airlines[upper] || upper;
-}
-
-export function getAirlineBookingUrl(code, fallbackName = '') {
-  const upper = String(code || '').trim().toUpperCase();
-  if (upper && CONFIG.airlineBookingUrls[upper]) {
-    return CONFIG.airlineBookingUrls[upper];
-  }
-  const query = `${fallbackName || getAirlineName(upper)} official website booking`;
-  return `https://www.google.com/search?q=${encodeURIComponent(query)}`;
-}
-
 const WEEKDAYS_VI = ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'];
+
+export function isValidMonthKey(monthKey) {
+  return typeof monthKey === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(monthKey.trim());
+}
+
+export function getVietnamNowParts(nowMs = Date.now()) {
+  const shifted = new Date(nowMs + CONFIG.timezoneOffsetHours * 3600 * 1000);
+  const year = shifted.getUTCFullYear();
+  const month = shifted.getUTCMonth() + 1;
+  const day = shifted.getUTCDate();
+  const todayIso = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+  const monthKey = `${year}-${String(month).padStart(2, '0')}`;
+  return { year, month, day, todayIso, monthKey };
+}
+
+export function addMonthsToKey(monthKey, offsetMonths) {
+  const [y, m] = monthKey.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1 + offsetMonths, 1));
+  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}`;
+}
+
+export function getSelectableMonths(count = CONFIG.selectableMonthCount, nowMs = Date.now()) {
+  const { monthKey } = getVietnamNowParts(nowMs);
+  const result = [];
+  for (let i = 0; i < count; i++) {
+    result.push(addMonthsToKey(monthKey, i));
+  }
+  return result;
+}
+
+export function getDefaultTargetMonth(nowMs = Date.now()) {
+  const envMonth = String(process.env.TARGET_MONTH || '').trim();
+  if (isValidMonthKey(envMonth)) return envMonth;
+  const { monthKey } = getVietnamNowParts(nowMs);
+  return addMonthsToKey(monthKey, 1);
+}
+
+export function addDaysIso(isoDate, deltaDays) {
+  const [y, m, d] = isoDate.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + deltaDays));
+  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(
+    dt.getUTCDate()
+  ).padStart(2, '0')}`;
+}
 
 export function getIsoWeekday(isoDate) {
   if (!isoDate || typeof isoDate !== 'string') return null;
@@ -166,6 +216,30 @@ export function getIsoWeekday(isoDate) {
   if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return null;
   const [y, m, d] = parts;
   return new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+}
+
+export function getMonthDateBounds(monthKey) {
+  const [y, m] = monthKey.split('-').map(Number);
+  const daysInMonth = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  return {
+    year: y,
+    month: m,
+    daysInMonth,
+    startDate: `${monthKey}-01`,
+    endDate: `${monthKey}-${String(daysInMonth).padStart(2, '0')}`,
+  };
+}
+
+export function formatShortDayMonth(isoDate) {
+  const parts = String(isoDate || '').split('-');
+  if (parts.length !== 3) return isoDate;
+  return `${parts[2]}/${parts[1]}`;
+}
+
+export function formatMonthLabelVi(monthKey) {
+  if (!isValidMonthKey(monthKey)) return monthKey || '';
+  const [y, m] = monthKey.split('-');
+  return `Tháng ${Number(m)}/${y}`;
 }
 
 export function formatDateWithWeekdayVi(isoDate) {
@@ -177,24 +251,199 @@ export function formatDateWithWeekdayVi(isoDate) {
   return `${dow}, ${String(d).padStart(2, '0')}/${String(m).padStart(2, '0')}/${y}`;
 }
 
-export function matchWeekendSchedule(departDate, returnDate, nights) {
-  const depDow = getIsoWeekday(departDate);
-  const retDow = getIsoWeekday(returnDate);
-  if (depDow === null || retDow === null) return null;
+/**
+ * Liệt kê tất cả các cặp cuối tuần T6 → CN có ngày đi (Thứ 6) nằm trong tháng `monthKey`.
+ * Nếu `includePast = false`, tự động bỏ qua các ngày Thứ 6 đã qua so với ngày hiện tại (giờ VN) để tiết kiệm quota.
+ */
+export function getFridaysInMonth(monthKey, { includePast = true, nowMs = Date.now() } = {}) {
+  if (!isValidMonthKey(monthKey)) return [];
+  const { daysInMonth } = getMonthDateBounds(monthKey);
+  const { todayIso } = getVietnamNowParts(nowMs);
+  const pairs = [];
 
-  return (
-    CONFIG.weekend.schedules.find(
-      (s) => s.departDow === depDow && s.returnDow === retDow && s.nights === nights
-    ) || null
-  );
+  for (let day = 1; day <= daysInMonth; day++) {
+    const departDate = `${monthKey}-${String(day).padStart(2, '0')}`;
+    if (getIsoWeekday(departDate) !== CONFIG.weekend.departDow) continue;
+    if (!includePast && departDate < todayIso) continue;
+    const returnDate = addDaysIso(departDate, CONFIG.weekend.nights);
+    pairs.push({
+      weekendId: `${departDate}_${returnDate}`,
+      departDate,
+      returnDate,
+      nights: CONFIG.weekend.nights,
+      label: `${formatShortDayMonth(departDate)} → ${formatShortDayMonth(returnDate)}`,
+      shortLabel: `T6 ${formatShortDayMonth(departDate)} → CN ${formatShortDayMonth(returnDate)}`,
+    });
+  }
+
+  return pairs;
 }
 
-export function isAllowedOneWayDate(isoDate, direction) {
-  const dow = getIsoWeekday(isoDate);
-  if (dow === null) return false;
-  const allowed =
-    direction === 'outbound'
-      ? CONFIG.weekend.allowedOutboundDays
-      : CONFIG.weekend.allowedReturnDays;
-  return allowed.includes(dow);
+export function inferAirlineCode(flightNumber = '', airlineName = '') {
+  const fnMatch = String(flightNumber || '')
+    .trim()
+    .toUpperCase()
+    .match(/^([A-Z0-9]{2})\s*\d+/);
+  if (fnMatch) return fnMatch[1];
+
+  const normalized = String(airlineName || '')
+    .trim()
+    .toLowerCase();
+  if (normalized && CONFIG.airlineNameToCode[normalized]) {
+    return CONFIG.airlineNameToCode[normalized];
+  }
+
+  // Khớp gần đúng tên hãng
+  if (normalized) {
+    for (const [key, code] of Object.entries(CONFIG.airlineNameToCode)) {
+      if (normalized.includes(key)) return code;
+    }
+  }
+
+  return normalized ? normalized.slice(0, 2).toUpperCase() : 'XX';
+}
+
+export function getAirlineName(code, fallbackName = '') {
+  const upper = String(code || '').trim().toUpperCase();
+  if (upper && CONFIG.airlines[upper]) return CONFIG.airlines[upper];
+  return String(fallbackName || '').trim() || upper || 'Hãng bay';
+}
+
+export function getAirlineBookingUrl(code, fallbackName = '') {
+  const upper = String(code || '').trim().toUpperCase();
+  if (upper && CONFIG.airlineBookingUrls[upper]) {
+    return CONFIG.airlineBookingUrls[upper];
+  }
+  const query = `${fallbackName || getAirlineName(upper)} official website booking`;
+  return `https://www.google.com/search?q=${encodeURIComponent(query)}`;
+}
+
+export function getAirlineLogoUrl(code) {
+  const upper = String(code || '').trim().toUpperCase();
+  if (!upper || upper === 'XX') return '';
+  return `https://www.gstatic.com/flights/airline_logos/70px/${encodeURIComponent(upper)}.png`;
+}
+
+// Danh mục tên miền & trang đặt vé trực tiếp của các đối tác OTA phổ biến trên Google Flights
+export const PARTNER_DIRECTORY = {
+  'trip.com': { domain: 'trip.com', url: 'https://vn.trip.com/flights/' },
+  'agoda': { domain: 'agoda.com', url: 'https://www.agoda.com/vi-vn/flights' },
+  'traveloka': { domain: 'traveloka.com', url: 'https://www.traveloka.com/vi-vn/flight' },
+  'gotogate': { domain: 'gotogate.com', url: 'https://www.gotogate.com/' },
+  'mytrip': { domain: 'mytrip.com', url: 'https://www.mytrip.com/' },
+  'booking.com': { domain: 'booking.com', url: 'https://www.booking.com/flights/' },
+  'kiwi.com': { domain: 'kiwi.com', url: 'https://www.kiwi.com/vn/' },
+  'kiwi': { domain: 'kiwi.com', url: 'https://www.kiwi.com/vn/' },
+  'expedia': { domain: 'expedia.com', url: 'https://www.expedia.com/Flights' },
+  'priceline': { domain: 'priceline.com', url: 'https://www.priceline.com/flights/' },
+  'kayak': { domain: 'kayak.com', url: 'https://www.kayak.com.vn/flights' },
+  'skyscanner': { domain: 'skyscanner.com.vn', url: 'https://www.skyscanner.com.vn/' },
+  'edreams': { domain: 'edreams.com', url: 'https://www.edreams.com/' },
+  'opodo': { domain: 'opodo.com', url: 'https://www.opodo.com/' },
+  'flightnetwork': { domain: 'flightnetwork.com', url: 'https://www.flightnetwork.com/' },
+  'lastminute': { domain: 'lastminute.com', url: 'https://www.lastminute.com/' },
+  'lastminute.com': { domain: 'lastminute.com', url: 'https://www.lastminute.com/' },
+  'cleartrip': { domain: 'cleartrip.com', url: 'https://www.cleartrip.com/' },
+  'cheapoair': { domain: 'cheapoair.com', url: 'https://www.cheapoair.com/' },
+  'easemytrip': { domain: 'easemytrip.com', url: 'https://www.easemytrip.com/' },
+  'makemytrip': { domain: 'makemytrip.com', url: 'https://www.makemytrip.com/flights/' },
+  'goibibo': { domain: 'goibibo.com', url: 'https://www.goibibo.com/flights/' },
+  'budgetair': { domain: 'budgetair.com', url: 'https://www.budgetair.com/' },
+  'cheaptickets': { domain: 'cheaptickets.com', url: 'https://www.cheaptickets.com/' },
+  'orbitz': { domain: 'orbitz.com', url: 'https://www.orbitz.com/Flights' },
+  'travelocity': { domain: 'travelocity.com', url: 'https://www.travelocity.com/Flights' },
+  'airpaz': { domain: 'airpaz.com', url: 'https://www.airpaz.com/vi/flight' },
+  'tiket.com': { domain: 'tiket.com', url: 'https://www.tiket.com/pesawat' },
+  'ivivu': { domain: 'ivivu.com', url: 'https://www.ivivu.com/ve-may-bay' },
+  'bestprice': { domain: 'bestprice.vn', url: 'https://www.bestprice.vn/ve-may-bay' },
+  'abay': { domain: 'abay.vn', url: 'https://www.abay.vn/' },
+  'vntrip': { domain: 'vntrip.vn', url: 'https://www.vntrip.vn/ve-may-bay' },
+  'supersaver': { domain: 'supersavertravel.se', url: 'https://www.supersavertravel.se/' },
+  'kissandfly': { domain: 'kissandfly.com', url: 'https://kissandfly.com/' },
+  'myholidays': { domain: 'myholidays.com', url: 'https://www.myholidays.com/' },
+  'bravofly': { domain: 'bravofly.com', url: 'https://www.bravofly.com/' },
+  'esky': { domain: 'esky.com', url: 'https://www.esky.com/' },
+  'wego': { domain: 'wego.com', url: 'https://www.wego.vn/flights' },
+  'momondo': { domain: 'momondo.com', url: 'https://www.momondo.com/flights' },
+  'travelgenio': { domain: 'travelgenio.com', url: 'https://www.travelgenio.com/' },
+  'onetravel': { domain: 'onetravel.com', url: 'https://www.onetravel.com/' },
+  'hopper': { domain: 'hopper.com', url: 'https://www.hopper.com/' },
+};
+
+export function extractDomainFromUrl(rawUrl) {
+  try {
+    const parsed = new URL(String(rawUrl || '').trim());
+    return parsed.hostname.replace(/^www\./i, '').toLowerCase();
+  } catch {
+    return '';
+  }
+}
+
+export function getPartnerLogoUrl(domain) {
+  const clean = String(domain || '').trim().toLowerCase().replace(/^www\./, '');
+  if (!clean) return '';
+  return `https://www.google.com/s2/favicons?domain=${encodeURIComponent(clean)}&sz=64`;
+}
+
+export function resolvePartnerDirectoryInfo(bookWith = '', directUrl = '') {
+  const normalized = String(bookWith || '').trim().toLowerCase();
+  let matched = PARTNER_DIRECTORY[normalized] || null;
+
+  if (!matched && normalized) {
+    for (const [key, entry] of Object.entries(PARTNER_DIRECTORY)) {
+      if (normalized.includes(key) || key.includes(normalized)) {
+        matched = entry;
+        break;
+      }
+    }
+  }
+
+  const urlDomain = extractDomainFromUrl(directUrl);
+  const isGoogleDomain =
+    urlDomain === 'google.com' ||
+    urlDomain.endsWith('.google.com') ||
+    urlDomain === 'gstatic.com' ||
+    urlDomain.endsWith('.gstatic.com');
+
+  let domain = (!isGoogleDomain && urlDomain) || matched?.domain || '';
+  if (!domain && /^[a-z0-9-]+(\.[a-z]{2,})+$/i.test(normalized)) {
+    domain = normalized;
+  }
+
+  const fallbackUrl =
+    matched?.url ||
+    (domain ? `https://${domain}/` : `https://www.google.com/search?q=${encodeURIComponent(`${bookWith} flight booking`)}`);
+
+  return {
+    domain,
+    url: (!isGoogleDomain && directUrl) || fallbackUrl,
+    logoUrl: getPartnerLogoUrl(domain),
+  };
+}
+
+export function extractTimeHHMM(rawTime) {
+  const str = String(rawTime || '').trim();
+  const match = str.match(/(\d{1,2}):(\d{2})/);
+  if (!match) return '';
+  return `${String(Number(match[1])).padStart(2, '0')}:${match[2]}`;
+}
+
+export function timeHHMMToMinutes(hhmm) {
+  const match = String(hhmm || '').match(/^(\d{2}):(\d{2})$/);
+  if (!match) return null;
+  return Number(match[1]) * 60 + Number(match[2]);
+}
+
+export function isIdealTime(hhmm, direction) {
+  const mins = timeHHMMToMinutes(hhmm);
+  if (mins === null) return false;
+  const win = direction === 'outbound' ? CONFIG.outboundWindow : CONFIG.returnWindow;
+  return mins >= win.startMinutes && mins <= win.endMinutes;
+}
+
+export function formatRoundedMillionVi(vnd) {
+  const num = Number(vnd);
+  if (!Number.isFinite(num) || num <= 0) return '—';
+  const rounded = Math.round(num / 100000) / 10;
+  return `${rounded.toFixed(1)}tr`;
 }

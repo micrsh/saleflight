@@ -33,7 +33,10 @@ export function getFirebaseDatabaseUrl() {
 }
 
 export function getFirebaseRootPath() {
-  return (process.env.FIREBASE_ROOT_PATH || DEFAULT_ROOT_PATH).trim().replace(/^\/+|\/+$/g, '') || DEFAULT_ROOT_PATH;
+  return (
+    (process.env.FIREBASE_ROOT_PATH || DEFAULT_ROOT_PATH).trim().replace(/^\/+|\/+$/g, '') ||
+    DEFAULT_ROOT_PATH
+  );
 }
 
 export function isFirebaseConfigured() {
@@ -52,7 +55,6 @@ export async function parseServiceAccountConfig(rawInput) {
 
   let jsonText = raw;
 
-  // Hỗ trợ 3 định dạng tiện lợi: JSON trực tiếp, Base64 của JSON, hoặc đường dẫn file .json trên máy local
   if (!raw.startsWith('{')) {
     let parsedFromBase64 = false;
     try {
@@ -99,7 +101,9 @@ export function createServiceAccountJwt(serviceAccount, nowSec = Math.floor(Date
     exp: nowSec + 3600,
   };
 
-  const signingInput = `${base64UrlEncode(JSON.stringify(header))}.${base64UrlEncode(JSON.stringify(payload))}`;
+  const signingInput = `${base64UrlEncode(JSON.stringify(header))}.${base64UrlEncode(
+    JSON.stringify(payload)
+  )}`;
   const signer = crypto.createSign('RSA-SHA256');
   signer.update(signingInput);
   signer.end();
@@ -227,40 +231,79 @@ export async function rtdbPut(subPath, payload) {
   return rtdbRequest('PUT', subPath, { body: payload, requireAuth: true });
 }
 
+export async function rtdbPatch(subPath, payload) {
+  return rtdbRequest('PATCH', subPath, { body: payload, requireAuth: true });
+}
+
 export async function rtdbDelete(subPath) {
   return rtdbRequest('DELETE', subPath, { requireAuth: true });
 }
 
-export async function writeFlightSnapshotToRtdb(snapshot) {
-  const { deals = [], oneWay = { outbound: [], return: [] }, ...meta } = snapshot;
+export async function writeMonthBundleToRtdb(monthKey, bundle) {
+  const { meta, deals = [], oneWay = { outbound: [], return: [] }, calendar = null } = bundle;
 
-  // Ghi deals và oneWay trước, sau đó mới cập nhật meta (updatedAt) để client đọc luôn nhất quán
-  await rtdbPut('deals', deals);
-  await rtdbPut('oneWay', oneWay);
-  await rtdbPut('meta', meta);
+  // Ghi các phần dữ liệu trước, cập nhật meta sau cùng để client đọc nhất quán
+  await Promise.all([
+    rtdbPut(`months/${monthKey}/deals`, deals),
+    rtdbPut(`months/${monthKey}/oneWay`, oneWay),
+    calendar ? rtdbPut(`months/${monthKey}/calendar`, calendar) : Promise.resolve(),
+  ]);
+  await rtdbPut(`months/${monthKey}/meta`, meta);
 }
 
-export async function readFlightSnapshotFromRtdb({ includeOneWay = true } = {}) {
-  const reqs = [rtdbGet('meta'), rtdbGet('deals')];
-  if (includeOneWay) reqs.push(rtdbGet('oneWay'));
-
-  const [meta, deals, oneWay] = await Promise.all(reqs);
-  if (!meta) return null;
-
+export async function readMonthBundleFromRtdb(monthKey) {
+  const data = await rtdbGet(`months/${monthKey}`);
+  if (!data || !data.meta) return null;
   return {
-    ...meta,
-    deals: Array.isArray(deals) ? deals : [],
-    oneWay: includeOneWay
-      ? {
-          outbound: Array.isArray(oneWay?.outbound) ? oneWay.outbound : [],
-          return: Array.isArray(oneWay?.return) ? oneWay.return : [],
-        }
-      : { outbound: [], return: [] },
+    meta: data.meta,
+    deals: Array.isArray(data.deals) ? data.deals : [],
+    oneWay: {
+      outbound: Array.isArray(data.oneWay?.outbound) ? data.oneWay.outbound : [],
+      return: Array.isArray(data.oneWay?.return) ? data.oneWay.return : [],
+    },
+    calendar: data.calendar || null,
   };
 }
 
-async function loadEnvFileIfDirect() {
-  const envPath = path.join(ROOT_DIR, '.env');
+export async function readIndexFromRtdb() {
+  const data = await rtdbGet('index');
+  if (!data || typeof data !== 'object') {
+    return { defaultMonth: null, updatedAt: null, quota: null, months: {} };
+  }
+  return {
+    defaultMonth: data.defaultMonth || null,
+    updatedAt: data.updatedAt || null,
+    quota: data.quota || null,
+    months: data.months && typeof data.months === 'object' ? data.months : {},
+  };
+}
+
+export async function updateMonthIndexInRtdb({ monthKey, summary, defaultMonth, quota }) {
+  const current = await readIndexFromRtdb().catch(() => ({
+    defaultMonth: null,
+    updatedAt: null,
+    quota: null,
+    months: {},
+  }));
+
+  const next = {
+    defaultMonth: defaultMonth || current.defaultMonth || monthKey || null,
+    updatedAt: new Date().toISOString(),
+    quota: quota || current.quota || null,
+    months: {
+      ...(current.months || {}),
+    },
+  };
+
+  if (monthKey && summary) {
+    next.months[monthKey] = summary;
+  }
+
+  await rtdbPut('index', next);
+  return next;
+}
+
+export async function loadEnvFile(envPath = path.join(ROOT_DIR, '.env')) {
   try {
     const raw = await fs.readFile(envPath, 'utf8');
     for (const line of raw.split(/\r?\n/)) {
@@ -293,38 +336,42 @@ async function readJsonIfExists(filePath) {
   }
 }
 
-// CLI hỗ trợ đẩy nhanh dữ liệu hiện có trong public/data/*.json lên Firebase RTDB:
+// CLI hỗ trợ đẩy dữ liệu local trong public/data/*.json lên Firebase RTDB:
 // `npm run firebase:migrate`
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain && process.argv.includes('--migrate')) {
   (async () => {
-    await loadEnvFileIfDirect();
+    await loadEnvFile();
     if (!isFirebaseWriteConfigured()) {
       throw new Error(
         'Cần cấu hình FIREBASE_DATABASE_URL và FIREBASE_SERVICE_ACCOUNT_JSON trong .env trước khi migrate.'
       );
     }
 
-    const flights = await readJsonIfExists(path.join(DATA_DIR, 'flights.json'));
-    const history = await readJsonIfExists(path.join(DATA_DIR, 'history.json'));
-    const notifications = await readJsonIfExists(path.join(DATA_DIR, 'notifications.json'));
-    const alertState = await readJsonIfExists(path.join(DATA_DIR, 'alert-state.json'));
+    const indexData = await readJsonIfExists(path.join(DATA_DIR, 'index.json'));
+    const bundle = await readJsonIfExists(path.join(DATA_DIR, 'flights.json'));
+    const historyMap = await readJsonIfExists(path.join(DATA_DIR, 'history.json'));
+    const partnerPrices = await readJsonIfExists(path.join(DATA_DIR, 'partner-prices.json'));
 
-    if (flights) {
-      await writeFlightSnapshotToRtdb(flights);
-      console.log(`[Firebase RTDB] Đã đẩy flights.json -> /${getFirebaseRootPath()}/{meta,deals,oneWay}`);
+    if (bundle?.meta?.monthKey) {
+      await writeMonthBundleToRtdb(bundle.meta.monthKey, bundle);
+      console.log(
+        `[Firebase RTDB] Đã đẩy flights.json -> /${getFirebaseRootPath()}/months/${bundle.meta.monthKey}`
+      );
     }
-    if (history) {
-      await rtdbPut('history', history);
+    if (indexData) {
+      await rtdbPut('index', indexData);
+      console.log(`[Firebase RTDB] Đã đẩy index.json -> /${getFirebaseRootPath()}/index`);
+    }
+    if (historyMap) {
+      await rtdbPut('history', historyMap);
       console.log(`[Firebase RTDB] Đã đẩy history.json -> /${getFirebaseRootPath()}/history`);
     }
-    if (notifications) {
-      await rtdbPut('notifications', notifications);
-      console.log(`[Firebase RTDB] Đã đẩy notifications.json -> /${getFirebaseRootPath()}/notifications`);
-    }
-    if (alertState) {
-      await rtdbPut('private/alertState', alertState);
-      console.log(`[Firebase RTDB] Đã đẩy alert-state.json -> /${getFirebaseRootPath()}/private/alertState`);
+    if (partnerPrices) {
+      await rtdbPut('partnerPrices', partnerPrices);
+      console.log(
+        `[Firebase RTDB] Đã đẩy partner-prices.json -> /${getFirebaseRootPath()}/partnerPrices`
+      );
     }
 
     console.log('[Firebase RTDB] Migrate hoàn tất!');

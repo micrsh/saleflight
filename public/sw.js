@@ -1,5 +1,5 @@
-const CACHE_NAME = 'saleflight-shell-v11';
-const DATA_CACHE = 'saleflight-data-v11';
+const CACHE_NAME = 'saleflight-shell-v15';
+const DATA_CACHE = 'saleflight-data-v15';
 
 const APP_SHELL = [
   '/',
@@ -65,7 +65,7 @@ self.addEventListener('fetch', (event) => {
 
   if (url.origin !== self.location.origin) return;
 
-  // Không cache API động (ví dụ /api/push-subscribe)
+  // Không cache API động (/api/sync-flights, /api/flight-partners)
   if (url.pathname.startsWith('/api/')) return;
 
   // Dữ liệu giá vé tĩnh local (/data/*.json): Network-first, fallback cache khi offline
@@ -98,59 +98,6 @@ self.addEventListener('fetch', (event) => {
         .catch(() => cached);
 
       return cached || networkFetch;
-    })
-  );
-});
-
-self.addEventListener('push', (event) => {
-  let payload = {
-    title: '✈️ Saleflight 2027',
-    body: 'Đã cập nhật giá vé mới nhất. Nhấn để mở app kiểm tra.',
-    url: '/?openNotifications=1',
-    tag: 'saleflight-push',
-  };
-
-  if (event.data) {
-    try {
-      const parsed = event.data.json();
-      if (parsed && typeof parsed === 'object') {
-        payload = { ...payload, ...parsed };
-      }
-    } catch {
-      const text = event.data.text();
-      if (text) payload.body = text;
-    }
-  }
-
-  event.waitUntil(
-    self.registration.showNotification(payload.title, {
-      body: payload.body,
-      icon: '/icons/icon-192.png',
-      badge: '/icons/icon-192.png',
-      tag: payload.tag || 'saleflight-push',
-      renotify: true,
-      data: { url: payload.url || '/?openNotifications=1' },
-    })
-  );
-});
-
-self.addEventListener('notificationclick', (event) => {
-  event.notification.close();
-  const targetUrl = event.notification.data?.url || '/?openNotifications=1';
-  event.waitUntil(
-    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
-      for (const client of clients) {
-        if ('focus' in client) {
-          if ('navigate' in client && targetUrl) {
-            client.navigate(targetUrl).catch(() => {});
-          }
-          return client.focus();
-        }
-      }
-      if (self.clients.openWindow) {
-        return self.clients.openWindow(targetUrl);
-      }
-      return undefined;
     })
   );
 });

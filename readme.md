@@ -1,6 +1,6 @@
-# Saleflight — PWA Săn Vé Máy Bay Cuối Tuần SGN ↔ BKK/DMK Năm 2027
+# Saleflight — PWA Săn Vé Cuối Tuần SGN ↔ BKK/DMK (SerpApi Google Flights)
 
-Ứng dụng **Progressive Web App (PWA)** tối giản, gọn nhẹ, tập trung duy nhất vào việc theo dõi và săn vé máy bay giá rẻ nhất chặng **TP.HCM (`SGN`) ↔ Bangkok (`BKK` & `DMK`)** trong năm **2027**, ưu tiên các **lịch bay cuối tuần giờ đẹp** với chi phí vận hành **0đ**.
+Ứng dụng **Progressive Web App (PWA)** tối giản, gọn nhẹ (**0 dependencies**), tập trung duy nhất vào việc theo dõi, so sánh và săn vé máy bay giá rẻ nhất chặng **TP.HCM (`SGN`) ↔ Bangkok (`BKK` & `DMK`)** theo **từng tháng mục tiêu**, ưu tiên lịch bay cuối tuần **`T6 → CN` (2 đêm)** giờ đẹp bằng dữ liệu **Google Flights qua SerpApi** với chi phí vận hành **0đ**.
 
 > Xem đầy đủ mục tiêu, quyết định kiến trúc và quy tắc phát triển dự án tại [GEMINI.md](./GEMINI.md).
 
@@ -8,36 +8,34 @@
 
 ## Tính năng chính
 
-- **Chặng bay & nguồn dữ liệu sạch (Travelpayouts v3):**
-  - Quét toàn bộ 12 tháng năm 2027 cho cả `SGN ↔ BKK` (Suvarnabhumi) và `SGN ↔ DMK` (Don Mueang) bằng **Travelpayouts / Aviasales Data API v3** (duy nhất 1 nguồn API, miễn phí).
-  - Tự động lọc bỏ các bản ghi Travelpayouts bị trộn hãng/sân bay không nhất quán để giờ bay và hãng bay hiển thị luôn khớp thực tế.
-- **4 Chế độ săn vé (Khứ hồi + Ghép 2 vé 1 chiều Mix & Match):**
-  - `Rẻ nhất (Khứ hồi + Ghép 1 chiều)` · `Ghép 2 vé 1 chiều` · `Khứ hồi cùng hãng` · `Vé 1 chiều (Tự ghép)`.
-  - Tự động ghép 2 vé 1 chiều cho hành trình 2–4 đêm — **cho phép ghép khác hãng và khác sân bay** (VD: đi Vietjet `SGN → BKK` buổi sáng + về AirAsia `DMK → SGN` buổi tối) để chọn ra tổng giá rẻ nhất.
-  - Có riêng khung **🧩 Tự ghép 2 vé 1 chiều** cho phép chọn 1 chuyến đi + 1 chuyến về bất kỳ, lọc nhanh chiều về khớp 2–4 đêm, tự tính tổng tiền và tạo link đặt vé cho từng chiều.
-- **Ưu tiên 4 lịch bay cuối tuần (có thể mở xem tất cả ngày):**
-  - Mặc định lọc nhóm **Cuối tuần** gồm 4 lịch bay: **`★ T6 → CN` (2 đêm — ưu tiên xếp đầu)**, `T5 → CN` (3 đêm), `T6 → T2` (3 đêm), `T6 → T3` (4 đêm).
-  - Vẫn lưu dữ liệu các chuyến bay `1 – 10 đêm` để người dùng chuyển nhanh sang bộ lọc `Tất cả` khi cần.
-- **Bộ lọc tối ưu thao tác 1 chạm:**
-  - **Lịch bay:** `Tất cả`, `Cuối tuần`, `★ T6 → CN`, `T5 → CN`, `T6 → T2`, `T6 → T3`.
-  - **Mức giá tối đa:** Chọn nhanh theo mốc `Tất cả`, `≤ 2tr`, `≤ 2.5tr`, `≤ 3tr`, `≤ 3.5tr`, `≤ 4tr`, `≤ 4.5tr`, `≤ 5tr`.
-  - **Khung giờ đẹp (UTC+7):** Chiều đi `05:00 – 14:00`, chiều về `15:00 – 23:59` (mặc định bật).
-  - **Chỉ bay thẳng**, **Sân bay Bangkok** (`Tất cả`, `DMK`, `BKK`), **Hãng bay**, và **Sắp xếp** (`Giá rẻ nhất` / `Ngày bay sớm nhất`).
-- **Lịch giá 12 tháng năm 2027:**
-  - Hiển thị màu theo mức giá khớp bộ lọc hiện tại; các tháng có vé nhưng ngoài bộ lọc hiển thị trạng thái mờ (`ngoài giá` / `khác lọc`), các tháng chưa có dữ liệu hiển thị `Chưa mở bán`.
-  - Bấm vào bất kỳ tháng nào sẽ tự mở bộ lọc về `Tất cả` để hiển thị toàn bộ vé của tháng đó.
-- **Đặt vé trực tiếp tại website chính thức của hãng bay:**
-  - Mỗi thẻ deal dẫn thẳng tới website chính thức của hãng (Vietjet Air, Thai AirAsia, Thai Lion Air, Nok Air, Vietnam Airlines, Bangkok Airways...).
-  - Với combo ghép 2 vé khác hãng, hiển thị sẵn 2 nút riêng biệt (**Đặt chiều đi · Hãng A** và **Đặt chiều về · Hãng B**).
-- **Đồng bộ vé mới nhất thủ công ngay trên app (`↻ Đồng bộ`):**
-  - Đặt ngay trên thanh `meta-bar` cạnh thời điểm cập nhật gần nhất, cho phép kích hoạt quét giá mới ngay lập tức qua `/api/sync-flights` → GitHub Actions mà không cần đợi lịch cron.
-  - Có cơ chế bảo vệ chống spam: chặn chạy song song và áp dụng **cooldown toàn cục 10 phút** (tùy chỉnh qua `SYNC_COOLDOWN_MINUTES`).
-  - Tự động theo dõi tiến trình (~45–90 giây), tự tải lại bảng giá mới nhất và hiển thị **toast thông báo thành công** ngay trên giao diện (**không** gửi Zalo Bot & Web Push để tránh làm phiền).
-- **Thông báo tự động đa kênh (Zalo Bot + Web Push PWA) & Popup `🔔 Thông báo`:**
-  - Chạy định kỳ trong GitHub Actions (07:00 & 19:00 giờ VN), gửi đồng thời qua **Zalo Bot** và **Web Push (VAPID)** tới điện thoại/trình duyệt kể cả khi đóng app.
-  - Báo **Deal HOT** khi phá kỷ lục giá đáy mới (giảm ≥ `50.000đ`) hoặc có deal cuối tuần mới chạm ngưỡng (`≤ 2.500.000đ`), đồng thời gửi thông báo hoàn tất cập nhật (`cron_update`) sau mỗi lần cron chạy xong.
-  - Popup **🔔 Thông báo** trên thanh tiêu đề hiển thị badge chưa đọc, nút bật/tắt thông báo đẩy Web Push (có hướng dẫn cài ra Màn hình chính với iOS Safari), lịch sử tin nhắn đã gửi và nút test cục bộ khi chạy dev (`?devNotifyTest=1` trên `localhost`).
-- **Chuẩn PWA & Biểu đồ xu hướng giá:** Cài đặt lên màn hình chính iOS/Android/Desktop, xem lại bảng giá gần nhất khi Offline (Service Worker cache App Shell + Firebase RTDB JSON) và biểu đồ biến động giá đáy theo ngày quét.
+- **Dữ liệu Google Flights chuẩn thị trường Việt Nam (SerpApi Free — 250 quota/tháng):**
+  - Sử dụng trực tiếp **SerpApi Google Flights API** (`engine=google_flights`, `type=2`, `stops=1`, `gl=vn`, `hl=vi`, `currency=VND`) gộp cả 2 sân bay `BKK,DMK` trong cùng 1 truy vấn và **chỉ lấy chuyến bay thẳng**.
+  - Chỉ tập trung quét các cặp cuối tuần **`T6 → CN`** trong tháng đang chọn (`2 quota/tuần` → **8–10 quota/lần đồng bộ**).
+  - Dùng **Google Flights Calendar API** (`engine=google_flights_calendar`, `type=1`, `round_trip_days=2`) tốn **1 quota/tháng** để xem tổng quan giá khứ hồi 2 đêm theo từng ngày trong tháng.
+- **Hiển thị Quota SerpApi trực tiếp trên UI:**
+  - Badge **`⚡ Quota: X/250`** đặt ngay trên thanh tiêu đề, tự đổi màu cảnh báo (**xanh → vàng → đỏ**) khi gần cạn.
+  - Lấy số liệu thực tế **miễn phí (`0 quota`)** từ `https://serpapi.com/account.json` qua `GET /api/sync-flights` khi mở app và cập nhật ngay sau mỗi thao tác.
+  - Popup xác nhận trước mọi thao tác tốn quota, hiển thị rõ **số quota dự kiến** và **số quota còn lại**, tự động chặn nếu không đủ quota.
+- **Lịch giá Calendar tháng (thay Lịch 12 tháng cũ):**
+  - Bộ chọn tháng linh hoạt từ **tháng hiện tại + 11 tháng tới** (mặc định mở tháng cấu hình ở `TARGET_MONTH`).
+  - Lưới lịch chuẩn 7 cột (`T2 → CN`) hiển thị giá khứ hồi 2 đêm thấp nhất từng ngày từ Calendar API, đánh dấu nổi bật ngày giá tốt (`low_price`) và các ngày **Thứ 6** có dữ liệu chi tiết `T6 → CN`.
+  - Bấm vào ngày Thứ 6 trên lịch để lọc nhanh danh sách vé chi tiết của đúng cuối tuần đó.
+  - Cache riêng **7 ngày** trên Firebase RTDB kèm nút **`↻ Lịch giá`** riêng (tốn 1 quota) để không đốt kèm mỗi lần đồng bộ vé `T6 → CN`.
+- **Chiến lược Backup Cache đa tháng (Chống đốt quota):**
+  - Lưu độc lập từng tháng đã quét trên Firebase RTDB (`months/{YYYY-MM}`) — chuyển qua lại giữa các tháng đã tải mất **0 quota**.
+  - Lưu backup kết quả từng truy vấn (`private/serpCache`, TTL **1 giờ** khớp cache SerpApi cho chuyến bay, **7 ngày** cho lịch giá): nếu lỗi mạng giữa chừng khi quét 8–10 ngày, các ngày đã thành công được giữ nguyên để thử lại không tốn lại quota.
+- **So sánh giá các bên Partner thứ 3 (`booking_options` On-Demand):**
+  - Mỗi thẻ vé hiển thị gọn **logo + tên hãng bay**, nút đặt trực tiếp website chính thức của hãng và nút **Đại lý chiều đi / Đại lý chiều về** (phân biệt trạng thái đã cache miễn phí vs tốn quota bằng **màu nút**, không hiện text `1q`/`0q` hay số giá).
+  - Gọi `POST /api/flight-partners` lấy danh sách **chỉ gồm các đại lý thứ 3 (OTA như Trip.com, Agoda, Traveloka, Gotogate...)** kèm **logo đại lý** và **link dẫn trực tiếp sang trang đối tác** (tự động phân giải redirect `booking_request` trên server, fallback về trang đặt vé chính thức của đại lý đó).
+  - Kết quả được **cache 24 giờ** trên Firebase RTDB (`partnerPrices/{flightKey}`).
+- **2 Chế độ xem vé tinh gọn & Bộ lọc nhanh:**
+  - **`Combo T6 → CN`** (lọc nhanh `Tất cả / Cùng hãng / Ghép khác hãng`, cho phép Mix & Match khác hãng & khác sân bay `BKK`/`DMK`) và **`Tự ghép 1 chiều`** (tự chọn chuyến đi T6 + chuyến về CN).
+  - Lọc theo **Tuần `T6 → CN` trong tháng**, **Mức giá tối đa** (`Tất cả`, `≤ 2tr` … `≤ 5tr`), **Sân bay Bangkok** (`Tất cả`, `DMK`, `BKK`), **Giờ đẹp** (Đi `05:00–14:00` · Về `15:00–23:59`, mặc định bật), **Hãng bay** và **Sắp xếp** (toàn bộ dữ liệu chỉ gồm chuyến bay thẳng).
+- **Biểu đồ Xu hướng giá đáy làm tròn số:**
+  - Lưu lịch sử giá đáy riêng cho từng tháng (`history/{YYYY-MM}`), hiển thị mốc giá **làm tròn bậc 100k theo triệu đồng** (VD: `2.4tr`, `2.5tr`, `3.1tr`) trực tiếp trên biểu đồ SVG để so sánh nhanh (hover/chạm để xem chi tiết).
+- **Đồng bộ trực tiếp siêu nhanh (~5–10 giây) & Chuẩn PWA Offline:**
+  - Bỏ hoàn toàn lịch cron GitHub Actions, Zalo Bot và Web Push; toàn bộ đồng bộ & so sánh đại lý chạy trực tiếp trên Vercel Serverless Functions.
+  - Cài đặt PWA trên iOS/Android/Desktop, xem lại dữ liệu tháng gần nhất khi Offline qua Service Worker.
 
 ---
 
@@ -47,162 +45,111 @@
 Saleflight/
 ├── GEMINI.md                            # Tổng hợp mục tiêu, quyết định kiến trúc & nguyên tắc cho AI Agent
 ├── readme.md                            # Hướng dẫn cài đặt, cấu hình & deploy
-├── package.json                         # Các lệnh chạy local, quét giá, tạo khóa VAPID & dependency web-push
-├── vercel.json                          # Cấu hình static PWA & cache headers cho Vercel
+├── package.json                         # Các lệnh chạy local & CLI (0 dependencies)
+├── vercel.json                          # Cấu hình static PWA, maxDuration 60s cho Serverless & cache headers
 ├── database.rules.json                  # Security Rules cho Firebase Realtime Database
-├── .env.example                         # Mẫu biến môi trường (local, GitHub Actions & Vercel)
-├── .github/workflows/
-│   └── update-flights.yml               # GitHub Actions tự động quét giá 2 lần/ngày + workflow_dispatch
+├── .env.example                         # Mẫu biến môi trường (local & Vercel)
 ├── api/                                 # Vercel Serverless Functions
-│   ├── push-subscribe.js                # API GET/POST/DELETE quản lý Web Push subscription vào Firebase
-│   └── sync-flights.js                  # API GET/POST kích hoạt GitHub Actions đồng bộ thủ công + cooldown
+│   ├── sync-flights.js                  # GET (quota + trạng thái cache, 0 quota) & POST (đồng bộ vé T6→CN + Calendar)
+│   └── flight-partners.js               # POST so sánh giá đối tác thứ 3 qua booking_token (cache 24h)
 ├── scripts/
-│   ├── config.mjs                       # Cấu hình chặng, 4 lịch cuối tuần, khung giờ, ngưỡng báo & URL hãng bay
-│   ├── firebase-rtdb.mjs                # Client Firebase Realtime Database REST + OAuth2 JWT
-│   ├── fetch-flights.mjs                # Quét Travelpayouts v3, lọc vé sạch, ghép 1 chiều, ghi Firebase/JSON
-│   ├── notify.mjs                       # Gửi thông báo qua Zalo Bot + Web Push (VAPID) + ghi feed lịch sử
-│   └── dev-server.mjs                   # Server tĩnh chạy thử PWA tại localhost
+│   ├── config.mjs                       # Cấu hình chặng, khung giờ, TTL cache, ánh xạ hãng bay & URL đặt vé
+│   ├── firebase-rtdb.mjs                # Client Firebase Realtime Database REST + OAuth2 JWT + CLI migrate
+│   ├── serpapi-client.mjs               # Module lõi gọi SerpApi (Flights, Calendar, Partners, Account) & Cache Backup
+│   ├── fetch-flights.mjs                # CLI quét giá thật theo tháng hoặc tạo dữ liệu mẫu (--demo)
+│   └── dev-server.mjs                   # Server local phục vụ cả PWA tĩnh lẫn /api/* từ .env
 └── public/                              # Thư mục PWA được deploy lên Vercel
     ├── index.html
     ├── manifest.webmanifest
-    ├── sw.js                            # Service Worker cache App Shell, Firebase RTDB & xử lý sự kiện Push
+    ├── sw.js                            # Service Worker cache App Shell & Firebase RTDB JSON offline
     ├── css/styles.css
     ├── js/
     │   ├── data-config.js               # Khai báo FIREBASE_DATABASE_URL & FIREBASE_ROOT_PATH
-    │   └── app.js                       # Logic giao diện, bộ lọc, Web Push, nút Đồng bộ thủ công & toast
+    │   └── app.js                       # Logic giao diện, Calendar tháng, Partner Modal, Quota badge & Chart làm tròn
     ├── icons/                           # Icon SVG & PNG cho Android/iOS/Desktop
-    └── data/                            # Dữ liệu fallback local/demo (không cần commit khi dùng Firebase)
-        ├── flights.json                 # Snapshot giá vé local/demo
-        ├── history.json                 # Lịch sử giá đáy local/demo
-        ├── notifications.json           # Lịch sử thông báo local/demo
-        └── alert-state.json             # Trạng thái chống spam local (trên Firebase nằm ở /private/alertState)
+    └── data/                            # Dữ liệu fallback local/demo (dùng khi chưa cấu hình Firebase)
+        ├── index.json                   # Danh sách tháng mẫu & quota demo
+        ├── flights.json                 # Snapshot tháng mẫu (meta, deals, oneWay, calendar)
+        ├── history.json                 # Lịch sử giá đáy mẫu theo tháng
+        └── partner-prices.json          # Bảng so sánh giá đối tác mẫu
 ```
 
 ---
 
 ## Hướng dẫn cài đặt & triển khai
 
-### Bước 1: Lấy Travelpayouts API Token (Bắt buộc — Miễn phí)
+### Bước 1: Lấy SerpApi API Key (Bắt buộc — Miễn phí 250 lượt/tháng)
 
-1. Đăng ký tài khoản miễn phí tại: [https://www.travelpayouts.com/](https://www.travelpayouts.com/)
-2. Vào mục **Tools → API** (hoặc **Profile → API token**) để copy **`TRAVELPAYOUTS_TOKEN`**.
+1. Đăng ký tài khoản miễn phí tại: [https://serpapi.com/](https://serpapi.com/)
+2. Vào **Dashboard → Manage API Key** để copy **`SERPAPI_API_KEY`**.
 
 ---
 
 ### Bước 2: Chạy thử trên máy cá nhân (Local)
 
-Yêu cầu: **Node.js >= 20**.
+Yêu cầu: **Node.js >= 20** (không cần cài thêm package ngoài).
 
-1. **Cài đặt dependencies (`web-push`):**
+1. **Tạo file cấu hình `.env`:**
    ```bash
-   npm install
+   cp .env.example .env
    ```
-2. **Xem ngay giao diện PWA tại localhost:**
+   Điền `SERPAPI_API_KEY`, `TARGET_MONTH` (VD: `2027-03`) và cấu hình Firebase (nếu muốn lưu thẳng lên RTDB).
+2. **Chạy server local (hỗ trợ cả PWA lẫn `/api/sync-flights` và `/api/flight-partners`):**
    ```bash
    npm run dev
    ```
    Mở trình duyệt tại: [http://localhost:4173](http://localhost:4173)
-   *(Lưu ý: `dev-server.mjs` chỉ phục vụ file tĩnh, không chạy các Vercel Serverless API `/api/*`.)*
-3. **Chạy quét giá thật năm 2027 trên máy local:**
-   ```bash
-   cp .env.example .env
-   ```
-   Mở `.env`, điền `TRAVELPAYOUTS_TOKEN` (và cấu hình Firebase nếu muốn ghi thẳng lên RTDB), rồi chạy:
-   ```bash
-   npm run fetch
-   ```
-4. **Tạo lại dữ liệu mẫu bất cứ lúc nào (để test giao diện):**
+3. **Tạo lại dữ liệu mẫu để xem giao diện mà không tốn quota:**
    ```bash
    npm run fetch:demo
+   ```
+4. **Hoặc chạy quét giá thật 1 tháng từ CLI:**
+   ```bash
+   npm run fetch -- --month=2027-03 --calendar
    ```
 
 ---
 
 ### Bước 3: Thiết lập Firebase Realtime Database *(Khuyên dùng — Gói Spark 0đ)*
 
-Lưu dữ liệu trên **Firebase Realtime Database (RTDB)** giúp PWA nhận giá mới ngay sau mỗi lần cron hoặc đồng bộ thủ công mà không cần commit JSON vào Git hay rebuild Vercel:
+Firebase RTDB dùng để lưu dữ liệu đa tháng, cache backup chống đốt quota và cache 24h so sánh đại lý:
 
 1. Truy cập [Firebase Console](https://console.firebase.google.com/) → tạo dự án mới (gói **Spark — miễn phí**).
 2. Vào **Build → Realtime Database → Create Database**:
    - Chọn khu vực **Singapore (`asia-southeast1`)**.
    - Chọn **Start in locked mode** → **Enable**.
-   - Copy đường dẫn Database URL (dạng `https://<project-id>-default-rtdb.asia-southeast1.firebasedatabase.app`).
+   - Copy Database URL (dạng `https://<project-id>-default-rtdb.asia-southeast1.firebasedatabase.app`).
 3. Vào tab **Rules** → dán nguyên nội dung file [database.rules.json](./database.rules.json) → bấm **Publish**.
-   - Rules mở quyền chỉ đọc (`.read: true`) cho `/saleflight/{meta,deals,oneWay,history,notifications}` và khóa tuyệt đối quyền ghi cùng toàn bộ node `/saleflight/private/*` (`alertState`, `pushSubscriptions`, `syncState`).
-4. Tạo **Service Account Key** để GitHub Actions và Vercel API có quyền ghi:
+   - Rules mở quyền chỉ đọc (`.read: true`) cho `/saleflight/{index,months,history,partnerPrices}` và khóa tuyệt đối quyền ghi cùng toàn bộ `/saleflight/private/*` (`serpCache`, `syncState`).
+4. Tạo **Service Account Key** để Vercel Serverless API có quyền ghi:
    - Vào **Project settings → Service accounts → Generate new private key** để tải file `.json`.
 5. Kết nối với PWA:
    - Điền `FIREBASE_DATABASE_URL` vào [public/js/data-config.js](./public/js/data-config.js).
-   - *(Tùy chọn đẩy ngay dữ liệu local sẵn có lên Firebase)*: điền `FIREBASE_DATABASE_URL` và `FIREBASE_SERVICE_ACCOUNT_JSON` vào `.env`, rồi chạy:
+   - *(Tùy chọn đẩy dữ liệu local lên Firebase)*: cấu hình `FIREBASE_DATABASE_URL` và `FIREBASE_SERVICE_ACCOUNT_JSON` trong `.env` rồi chạy:
      ```bash
      npm run firebase:migrate
      ```
 
 ---
 
-### Bước 4: Cấu hình tự động quét giá & Thông báo trên GitHub Actions
+### Bước 4: Deploy lên Vercel (Gói Hobby — 0đ)
 
-1. Push mã nguồn lên GitHub (hỗ trợ cả **Private** và **Public**).
-2. *(Tùy chọn — để bật Web Push đẩy thẳng về điện thoại)* Chạy lệnh tạo cặp khóa VAPID miễn phí:
-   ```bash
-   npm run push:vapid
-   ```
-   Lưu lại `publicKey` (`VAPID_PUBLIC_KEY`) và `privateKey` (`VAPID_PRIVATE_KEY`).
-3. *(Tùy chọn — để bật thông báo Zalo Bot)*:
-   - Mở Zalo → tìm Mini App **Zalo Bot Creator** để tạo bot và lấy **`ZALO_BOT_TOKEN`**.
-   - Nhắn 1 tin bất kỳ tới bot vừa tạo, điền `ZALO_BOT_TOKEN` vào `.env` local rồi chạy:
-     ```bash
-     npm run notify:zalo-id
-     ```
-   - Copy **`ZALO_CHAT_ID`** (nhiều người nhận thì cách nhau bằng dấu phẩy).
-4. Trên GitHub repo, vào **Settings → Secrets and variables → Actions**:
-   - **Tab Secrets:**
-     - `TRAVELPAYOUTS_TOKEN` *(bắt buộc)*
-     - `FIREBASE_SERVICE_ACCOUNT_JSON` *(khuyên dùng — chuỗi JSON 1 dòng hoặc Base64)*
-     - `ZALO_BOT_TOKEN` & `ZALO_CHAT_ID` *(tùy chọn — Zalo Bot)*
-     - `VAPID_PRIVATE_KEY` *(tùy chọn — Web Push PWA)*
-   - **Tab Variables:**
-     - `FIREBASE_DATABASE_URL`: URL Firebase RTDB của bạn *(khi có biến này, workflow tự bỏ qua bước commit JSON vào Git)*.
-     - `FIREBASE_ROOT_PATH`: mặc định `saleflight`.
-     - `ALERT_TARGET_PRICE_VND`: ngưỡng giá báo Deal HOT (mặc định `2500000`).
-     - `APP_URL`: link PWA Vercel của bạn (VD: `https://saleflight.vercel.app`).
-     - `ZALO_BOT_API_BASE`: mặc định `https://bot-api.zaloplatforms.com`.
-     - `VAPID_PUBLIC_KEY`: khóa công khai tạo ở bước trên.
-     - `VAPID_SUBJECT`: `mailto:email-cua-ban@example.com` hoặc `APP_URL`.
-5. Chạy thử lần đầu:
-   - Vào **Actions → Update 2027 Flight Prices → Run workflow**.
-   - Tick `force_notify: true` nếu muốn test gửi Zalo Bot / Web Push ngay.
-   - Workflow tự động chạy 2 lần/ngày lúc **07:00** và **19:00 giờ Việt Nam**.
+1. Truy cập [https://vercel.com/](https://vercel.com/) → **Add New… → Project** → chọn repo `Saleflight`.
+2. Giữ nguyên cấu hình mặc định (`outputDirectory: public` và `functions.api/*.js.maxDuration: 60` đã khai báo sẵn trong [vercel.json](./vercel.json)).
+3. Vào **Project Settings → Environment Variables** và thêm 4 biến:
+   - `SERPAPI_API_KEY` *(bắt buộc)*
+   - `FIREBASE_DATABASE_URL` *(bắt buộc để lưu đa tháng & cache backup)*
+   - `FIREBASE_SERVICE_ACCOUNT_JSON` *(chuỗi JSON 1 dòng hoặc Base64)*
+   - `TARGET_MONTH` *(tùy chọn — tháng mở mặc định, dạng `YYYY-MM`, VD: `2027-03`)*
+   - `FIREBASE_ROOT_PATH` *(tùy chọn — mặc định `saleflight`)*
+4. Bấm **Deploy** (hoặc **Redeploy** sau khi cập nhật biến môi trường).
 
 ---
 
-### Bước 5: Deploy lên Vercel & cấu hình API cho Web Push + Nút Đồng bộ
+### Bước 5: Cài đặt PWA trên điện thoại
 
-1. Truy cập [https://vercel.com/](https://vercel.com/) (gói **Hobby — Free**) → **Add New… → Project** → chọn repo `Saleflight`.
-2. Cấu hình build giữ mặc định (`Output Directory: public` đã khai báo trong [vercel.json](./vercel.json)).
-3. Vào **Project Settings → Environment Variables** trên Vercel và thêm các biến sau:
-   - **Để lưu thiết bị Web Push (`/api/push-subscribe`) và trạng thái đồng bộ (`/api/sync-flights`):**
-     - `FIREBASE_DATABASE_URL`
-     - `FIREBASE_SERVICE_ACCOUNT_JSON`
-     - `VAPID_PUBLIC_KEY` *(cùng giá trị với GitHub Actions)*
-   - **Để nút `↻ Đồng bộ` trên app kích hoạt GitHub Actions (`/api/sync-flights`):**
-     1. Trên GitHub, vào **Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token**.
-     2. Chỉ chọn duy nhất repository `Saleflight`, cấp quyền **Repository permissions → Actions: Read and write** (không cần cấp quyền ghi code).
-     3. Thêm token đó vào Vercel với tên **`GITHUB_TOKEN`**.
-     4. *(Tùy chọn)* Thêm `GITHUB_REPO` (dạng `owner/repo`, VD `micrsh/saleflight` — nếu deploy từ GitHub thì Vercel tự cung cấp `VERCEL_GIT_REPO_OWNER`/`VERCEL_GIT_REPO_SLUG`) và `SYNC_COOLDOWN_MINUTES` (mặc định `10`).
-4. Bấm **Deploy** (hoặc **Redeploy** sau khi thêm biến môi trường).
-
----
-
-### Bước 6: Cài đặt PWA & Bật thông báo đẩy trên điện thoại
-
-- **iPhone / iPad (Safari):**
-  1. Mở link Vercel bằng **Safari**.
-  2. Bấm **Chia sẻ (Share)** → **Thêm vào Màn hình chính (Add to Home Screen)**.
-  3. Mở app từ biểu tượng ngoài Màn hình chính → bấm **🔔 Thông báo** → **Bật thông báo đẩy** *(iOS chỉ hỗ trợ Web Push ở chế độ PWA standalone)*.
-- **Android (Chrome / Edge):**
-  1. Mở link Vercel → bấm **+ Cài App** (hoặc menu `⋮` → **Cài đặt ứng dụng**).
-  2. Mở mục **🔔 Thông báo** → **Bật thông báo đẩy**.
+- **iPhone / iPad (Safari):** Mở link Vercel → bấm **Chia sẻ (Share)** → **Thêm vào Màn hình chính (Add to Home Screen)**.
+- **Android (Chrome / Edge):** Mở link Vercel → bấm **+ Cài App** (hoặc menu `⋮` → **Cài đặt ứng dụng**).
 
 ---
 
@@ -210,14 +157,10 @@ Lưu dữ liệu trên **Firebase Realtime Database (RTDB)** giúp PWA nhận gi
 
 | Lệnh | Tác dụng |
 |---|---|
-| `npm run dev` | Chạy static PWA server tại `http://localhost:4173` |
-| `npm run fetch` | Quét giá thật năm 2027 từ Travelpayouts v3 (đọc `.env`) |
-| `npm run fetch:demo` | Tạo lại bộ dữ liệu mẫu trong `public/data/` |
+| `npm run dev` | Chạy local server tại `http://localhost:4173` (phục vụ cả PWA & `/api/*`) |
+| `npm run fetch` | Quét giá thật theo `TARGET_MONTH` từ SerpApi (hỗ trợ `--month=YYYY-MM`, `--calendar`, `--force`) |
+| `npm run fetch:demo` | Tạo lại bộ dữ liệu mẫu (`public/data/*.json`) không tốn quota |
 | `npm run firebase:migrate` | Đẩy dữ liệu local `public/data/*.json` lên Firebase RTDB |
-| `npm run push:vapid` | Tạo cặp khóa `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` cho Web Push |
-| `npm run notify:zalo-id` | Gọi `getUpdates` của Zalo Bot để lấy `ZALO_CHAT_ID` |
-| `npm run notify:preview` | Xem trước nội dung tin nhắn Zalo Bot & Web Push (không gửi thật) |
-| `npm run notify:test` | Gửi thử thông báo thật theo cấu hình trong `.env` |
 
 ---
 
@@ -227,19 +170,15 @@ Mọi thông số cốt lõi nằm trong [scripts/config.mjs](./scripts/config.m
 
 | Thông số | Vị trí | Mặc định hiện tại |
 |---|---|---|
-| Chặng bay & sân bay | `CONFIG.route` | `SGN` ↔ `BKK`, `DMK` |
-| Năm săn vé | `CONFIG.year` | `2027` |
-| 4 lịch bay cuối tuần | `CONFIG.weekend.schedules` | `T6 → CN` (ưu tiên `★`), `T5 → CN`, `T6 → T2`, `T6 → T3` |
-| Số đêm lưu trữ / ghép combo | `CONFIG.minStoredNights`–`maxStoredNights` / `oneWayCombo` | Lưu `1–10` đêm, tự ghép `2–4` đêm (khác hãng & khác sân bay) |
+| Chặng bay & sân bay | `CONFIG.route` | `SGN` ↔ `BKK`, `DMK` (gộp `BKK,DMK` trong 1 query) |
+| Tháng mục tiêu mặc định | `TARGET_MONTH` / `getDefaultTargetMonth()` | Tháng cấu hình ở env (fallback tháng kế tiếp) |
+| Lịch bay quét chi tiết | `CONFIG.weekend` | Các cặp `T6 → CN` (2 đêm) trong tháng mục tiêu |
 | Khung giờ đẹp (UTC+7) | `CONFIG.outboundWindow` & `returnWindow` | Đi `05:00 – 14:00`, Về `15:00 – 23:59` |
+| TTL Cache Backup | `CONFIG.serpapi` | Vé 1 chiều `1 giờ` · Đối tác `24 giờ` · Lịch giá `7 ngày` |
 | Website đặt vé hãng bay | `CONFIG.airlineBookingUrls` | Link đặt vé trực tiếp của từng hãng |
-| Lịch quét tự động | `.github/workflows/update-flights.yml` | `0 0,12 * * *` (07:00 & 19:00 giờ VN) |
-| Đồng bộ thủ công từ app | `api/sync-flights.js` (`SYNC_COOLDOWN_MINUTES`) | Cooldown `10` phút, chặn chạy song song, không gửi Zalo/Web Push |
-| Ngưỡng Deal HOT | `ALERT_TARGET_PRICE_VND` | `2.500.000đ` (phá đáy giảm ≥ `50.000đ` hoặc deal cuối tuần ≤ ngưỡng) |
 
 ---
 
 ## Lưu ý thực tế & Bảo mật
-- **Lịch mở bán của hãng bay:** Các hãng thường mở bán vé trước khoảng **9–11 tháng**; các tháng cuối năm 2027 chưa có dữ liệu sẽ hiển thị `Chưa mở bán` và tự cập nhật khi mở lịch bay.
-- **Giá cache vs Giá thực tế:** Dữ liệu Travelpayouts phản ánh cache tìm kiếm gần nhất (24–48h), nên hãy bấm nút **Đặt tại [Hãng bay]** trên thẻ deal để kiểm tra và chốt giá cuối cùng trực tiếp tại website hãng.
-- **Bảo mật:** Không bao giờ commit file `.env`, Service Account JSON hay bất kỳ token thật nào (`TRAVELPAYOUTS_TOKEN`, `ZALO_BOT_TOKEN`, `GITHUB_TOKEN`, `VAPID_PRIVATE_KEY`) vào Git hoặc `.env.example`.
+- **Tối ưu 250 quota/tháng:** Mỗi tháng có 4 hoặc 5 ngày Thứ 6 nên 1 lần đồng bộ vé chi tiết tốn **8–10 quota** (~24–30 lần/tháng). Lịch giá Calendar được cache riêng **7 ngày** (chỉ tốn 1 quota khi làm mới), và so sánh đối tác thứ 3 được cache **24 giờ** cho từng chuyến bay.
+- **Bảo mật:** Không bao giờ commit file `.env`, Service Account JSON hay `SERPAPI_API_KEY` vào Git hoặc `.env.example`.

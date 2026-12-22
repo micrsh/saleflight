@@ -1,7 +1,7 @@
 {
-  "name": "Saleflight — Săn vé SGN ↔ BKK/DMK 2027",
-  "short_name": "Saleflight 2027",
-  "description": "Săn vé máy bay khứ hồi giá rẻ TP.HCM (SGN) ↔ Bangkok (BKK & DMK) năm 2027, ưu tiên 3N2Đ/4N3Đ và khung giờ đi sáng–trưa, về chiều–tối.",
+  "name": "Saleflight — Săn vé cuối tuần SGN ↔ BKK/DMK",
+  "short_name": "Saleflight",
+  "description": "Săn vé máy bay cuối tuần T6 → CN chặng TP.HCM (SGN) ↔ Bangkok (BKK & DMK) từ Google Flights qua SerpApi, kèm lịch giá tháng và so sánh đại lý.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

@@ -1,34 +1,13 @@
 import { FIREBASE_DATABASE_URL, FIREBASE_ROOT_PATH } from './data-config.js';
 
-const DATA_URL = './data/flights.json';
-const HISTORY_URL = './data/history.json';
-const NOTIFICATIONS_URL = './data/notifications.json';
-const PUSH_SUBSCRIBE_API = '/api/push-subscribe';
-const SYNC_FLIGHTS_API = '/api/sync-flights';
-const SYNC_POLL_INTERVAL_MS = 6000;
-const SYNC_MAX_WAIT_MS = 240000;
-const STORAGE_KEY_NOTIFY_ENABLED = 'saleflight_browser_notify';
-const STORAGE_KEY_LAST_ALERTED = 'saleflight_last_alerted_best';
-const STORAGE_KEY_LAST_ALERTED_NOTIF_ID = 'saleflight_last_alerted_notif_id';
-const STORAGE_KEY_READ_NOTIFS = 'saleflight_read_notifications_v1';
-const STORAGE_KEY_DEV_TEST_NOTIFY = 'saleflight_dev_test_notify';
+const STORAGE_KEYS = {
+  selectedMonth: 'saleflight_selected_month_v2',
+};
 
-const NORMALIZED_RTDB_URL = String(FIREBASE_DATABASE_URL || '').trim().replace(/\/+$/, '');
-const NORMALIZED_RTDB_ROOT =
-  String(FIREBASE_ROOT_PATH || 'saleflight').trim().replace(/^\/+|\/+$/g, '') || 'saleflight';
-const USE_FIREBASE_RTDB = Boolean(NORMALIZED_RTDB_URL);
+const PARTNER_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+const CALENDAR_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const MONTHLY_QUOTA_DEFAULT = 250;
 
-// Đúng 4 lịch bay cuối tuần (JS UTC day-of-week: 0=CN, 1=T2, 2=T3, 4=T5, 5=T6)
-const WEEKEND_SCHEDULES = [
-  { id: 'fri-sun', label: 'T6 → CN', departDow: 5, returnDow: 0, nights: 2, priority: true },
-  { id: 'thu-sun', label: 'T5 → CN', departDow: 4, returnDow: 0, nights: 3, priority: false },
-  { id: 'fri-mon', label: 'T6 → T2', departDow: 5, returnDow: 1, nights: 3, priority: false },
-  { id: 'fri-tue', label: 'T6 → T3', departDow: 5, returnDow: 2, nights: 4, priority: false },
-];
-const ALLOWED_OUTBOUND_DAYS = [4, 5]; // Thứ 5, Thứ 6
-const ALLOWED_RETURN_DAYS = [0, 1, 2]; // Chủ Nhật, Thứ 2, Thứ 3
-
-// Trang đặt vé chính thức của từng hãng hàng không (fallback client cho dữ liệu cũ trên Firebase)
 const AIRLINE_BOOKING_URLS = {
   VJ: 'https://www.vietjetair.com/vi',
   VZ: 'https://www.vietjetair.com/vi',
@@ -47,254 +26,174 @@ const AIRLINE_BOOKING_URLS = {
   MH: 'https://www.malaysiaairlines.com/vn/en/home.html',
   OD: 'https://www.batikair.com.my/',
   WE: 'https://www.thaiairways.com/en_VN/index.page',
-  '5J': 'https://www.cebupacificair.com/en-VN/',
-  FZ: 'https://www.flydubai.com/en/',
-  PR: 'https://www.philippineairlines.com/',
-  CX: 'https://www.cathaypacific.com/cx/vi_VN.html',
-  CI: 'https://www.china-airlines.com/vn/vi',
-  BR: 'https://www.evaair.com/vi-vn/index.html',
-  KE: 'https://www.koreanair.com/',
-  OZ: 'https://flyasiana.com/',
-  QR: 'https://www.qatarairways.com/vi-vn/homepage.html',
-  EK: 'https://www.emirates.com/vn/vietnamese/',
-  EY: 'https://www.etihad.com/en-vn/',
-  '6E': 'https://www.goindigo.in/',
-  K6: 'https://www.cambodiaangkorair.com/',
-  QV: 'https://laoairlines.com/',
-  '8M': 'https://maiair.com/',
 };
 
-function getAirlineBookingUrl(code, airlineName = '', precomputedUrl = null) {
-  if (precomputedUrl && typeof precomputedUrl === 'string' && /^https?:\/\//i.test(precomputedUrl)) {
-    return precomputedUrl;
-  }
-  const upper = String(code || '').trim().toUpperCase();
-  if (upper && AIRLINE_BOOKING_URLS[upper]) {
-    return AIRLINE_BOOKING_URLS[upper];
-  }
-  const query = `${airlineName || upper || 'airline'} official website booking`;
-  return `https://www.google.com/search?q=${encodeURIComponent(query)}`;
-}
-
-function buildRtdbNodeUrl(nodePath, forceNetwork = false) {
-  const cleanNode = String(nodePath || '').trim().replace(/^\/+|\/+$/g, '');
-  const suffix = forceNetwork ? `?t=${Date.now()}` : '';
-  return `${NORMALIZED_RTDB_URL}/${NORMALIZED_RTDB_ROOT}/${cleanNode}.json${suffix}`;
-}
-
-// Chỉ cho phép bật nút "Gửi thử trên PWA" khi chạy ở môi trường local/dev
-const IS_LOCAL_DEV = ['localhost', '127.0.0.1', '::1', '[::1]'].includes(window.location.hostname);
-const DEV_FLAGS = {
-  enableTestNotifyButton: false,
+const PARTNER_DIRECTORY = {
+  'trip.com': { domain: 'trip.com', url: 'https://vn.trip.com/flights/' },
+  agoda: { domain: 'agoda.com', url: 'https://www.agoda.com/vi-vn/flights' },
+  traveloka: { domain: 'traveloka.com', url: 'https://www.traveloka.com/vi-vn/flight' },
+  gotogate: { domain: 'gotogate.com', url: 'https://www.gotogate.com/' },
+  mytrip: { domain: 'mytrip.com', url: 'https://www.mytrip.com/' },
+  'booking.com': { domain: 'booking.com', url: 'https://www.booking.com/flights/' },
+  'kiwi.com': { domain: 'kiwi.com', url: 'https://www.kiwi.com/vn/' },
+  kiwi: { domain: 'kiwi.com', url: 'https://www.kiwi.com/vn/' },
+  expedia: { domain: 'expedia.com', url: 'https://www.expedia.com/Flights' },
+  priceline: { domain: 'priceline.com', url: 'https://www.priceline.com/flights/' },
+  kayak: { domain: 'kayak.com', url: 'https://www.kayak.com.vn/flights' },
+  skyscanner: { domain: 'skyscanner.com.vn', url: 'https://www.skyscanner.com.vn/' },
+  edreams: { domain: 'edreams.com', url: 'https://www.edreams.com/' },
+  opodo: { domain: 'opodo.com', url: 'https://www.opodo.com/' },
+  flightnetwork: { domain: 'flightnetwork.com', url: 'https://www.flightnetwork.com/' },
+  lastminute: { domain: 'lastminute.com', url: 'https://www.lastminute.com/' },
+  cleartrip: { domain: 'cleartrip.com', url: 'https://www.cleartrip.com/' },
+  cheapoair: { domain: 'cheapoair.com', url: 'https://www.cheapoair.com/' },
+  easemytrip: { domain: 'easemytrip.com', url: 'https://www.easemytrip.com/' },
+  makemytrip: { domain: 'makemytrip.com', url: 'https://www.makemytrip.com/flights/' },
+  goibibo: { domain: 'goibibo.com', url: 'https://www.goibibo.com/flights/' },
+  budgetair: { domain: 'budgetair.com', url: 'https://www.budgetair.com/' },
+  airpaz: { domain: 'airpaz.com', url: 'https://www.airpaz.com/vi/flight' },
+  'tiket.com': { domain: 'tiket.com', url: 'https://www.tiket.com/pesawat' },
+  ivivu: { domain: 'ivivu.com', url: 'https://www.ivivu.com/ve-may-bay' },
+  bestprice: { domain: 'bestprice.vn', url: 'https://www.bestprice.vn/ve-may-bay' },
+  abay: { domain: 'abay.vn', url: 'https://www.abay.vn/' },
+  vntrip: { domain: 'vntrip.vn', url: 'https://www.vntrip.vn/ve-may-bay' },
+  supersaver: { domain: 'supersavertravel.se', url: 'https://www.supersavertravel.se/' },
+  myholidays: { domain: 'myholidays.com', url: 'https://www.myholidays.com/' },
+  esky: { domain: 'esky.com', url: 'https://www.esky.com/' },
+  wego: { domain: 'wego.com', url: 'https://www.wego.vn/flights' },
+  momondo: { domain: 'momondo.com', url: 'https://www.momondo.com/flights' },
 };
 
-function isTestNotifyFeatureEnabled() {
-  if (!IS_LOCAL_DEV) return false;
-  const params = new URLSearchParams(window.location.search);
-  const flagParam = params.get('devNotifyTest');
-  if (flagParam === '1' || flagParam === 'true') {
-    localStorage.setItem(STORAGE_KEY_DEV_TEST_NOTIFY, '1');
-    return true;
-  }
-  if (flagParam === '0' || flagParam === 'false') {
-    localStorage.removeItem(STORAGE_KEY_DEV_TEST_NOTIFY);
-    return false;
-  }
-  return DEV_FLAGS.enableTestNotifyButton || localStorage.getItem(STORAGE_KEY_DEV_TEST_NOTIFY) === '1';
-}
-
-const TEST_NOTIFY_ENABLED = isTestNotifyFeatureEnabled();
-
-function loadReadNotificationIds() {
-  try {
-    const raw = JSON.parse(localStorage.getItem(STORAGE_KEY_READ_NOTIFS) || '[]');
-    return new Set(Array.isArray(raw) ? raw : []);
-  } catch {
-    return new Set();
-  }
-}
-
-function saveReadNotificationIds(idSet) {
-  const arr = Array.from(idSet).slice(-200);
-  localStorage.setItem(STORAGE_KEY_READ_NOTIFS, JSON.stringify(arr));
-}
-
-const initialUrlParams = new URLSearchParams(window.location.search);
-const initialOpenNotifyModal =
-  initialUrlParams.get('openNotifications') === '1' ||
-  initialUrlParams.get('tab') === 'notifications';
+const WEEKDAYS_VI = ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'];
+const FIREBASE_BASE_URL = String(FIREBASE_DATABASE_URL || '').trim().replace(/\/+$/, '');
+const FIREBASE_ROOT =
+  String(FIREBASE_ROOT_PATH || 'saleflight')
+    .trim()
+    .replace(/^\/+|\/+$/g, '') || 'saleflight';
 
 const state = {
-  snapshot: null,
-  history: null,
-  notificationsFeed: null,
-  oneWayLoaded: false,
-  oneWayLoading: false,
-  ticketMode: 'all', // 'all' | 'mixed_oneway' | 'roundtrip' | 'oneway'
-  isNotifyModalOpen: initialOpenNotifyModal,
-  readNotificationIds: loadReadNotificationIds(),
-  oneWayDirection: 'outbound', // 'outbound' | 'return'
-  matchSelectedOutbound: true,
-  selectedOutboundId: null,
-  selectedReturnId: null,
+  index: { defaultMonth: null, quota: null, months: {} },
+  selectableMonths: [],
   selectedMonth: null,
-  weekendSchedule: 'weekend', // 'all' | 'weekend' | 'fri-sun' | 'thu-sun' | 'fri-mon' | 'fri-tue'
-  maxPriceVnd: 0, // 0 = Tất cả
-  airport: 'ALL', // 'ALL' | 'DMK' | 'BKK'
-  idealTimeOnly: true,
-  directOnly: true,
+  bundle: null, // { meta, deals, oneWay, calendar }
+  history: null, // { monthKey, points }
+  partnerPrices: {}, // { [flightKey]: { fetchedAt, expiresAt, options } }
+  quota: null,
+  serverConfigured: true,
+  cacheStatus: null,
+
+  // UI filters (chỉ lấy chuyến bay thẳng — không còn toggle Chỉ bay thẳng)
+  ticketMode: 'combo', // 'combo' | 'oneway'
+  comboKind: 'all', // 'all' | 'same_airline' | 'mixed'
+  oneWayDirection: 'outbound', // 'outbound' | 'return'
+  weekendId: 'ALL',
+  maxPriceVnd: 0,
+  airport: 'ALL',
+  idealOnly: true,
   airline: 'ALL',
-  sort: 'price',
-  browserNotifyEnabled: localStorage.getItem(STORAGE_KEY_NOTIFY_ENABLED) === '1',
-  webPushServerConfigured: false,
-  vapidPublicKey: null,
-  webPushSubscribed: false,
-  webPushInitialized: false,
-  webPushBusy: false,
-  webPushStatusMessage: '',
-  syncConfigured: true,
-  syncInitialized: false,
-  syncInProgress: false,
-  syncNextAllowedAtMs: 0,
-  syncPollTimer: null,
-  syncCooldownTimer: null,
-  syncStartedAtMs: 0,
-  syncBaselineUpdatedAt: null,
+  sortBy: 'price',
+
+  // One-way manual builder
+  selectedOutboundKey: null,
+  selectedReturnKey: null,
+  matchSelectedOutbound: true,
+
+  // Runtime flags
+  isSyncing: false,
+  isFetchingPartners: false,
+  activePartnerLeg: null,
+  pendingConfirmAction: null,
+  deferredInstallPrompt: null,
   toastTimer: null,
-  swRegistration: null,
-  deferredPrompt: null,
 };
 
 const els = {
   offlineBadge: document.getElementById('offlineBadge'),
-  notifyNavBtn: document.getElementById('notifyNavBtn'),
-  notifyUnreadBadge: document.getElementById('notifyUnreadBadge'),
+  quotaBadge: document.getElementById('quotaBadge'),
+  quotaBadgeText: document.getElementById('quotaBadgeText'),
   installBtn: document.getElementById('installBtn'),
   demoBanner: document.getElementById('demoBanner'),
+
+  prevMonthBtn: document.getElementById('prevMonthBtn'),
+  monthSelect: document.getElementById('monthSelect'),
+  nextMonthBtn: document.getElementById('nextMonthBtn'),
   lastUpdatedText: document.getElementById('lastUpdatedText'),
   dataCoverageText: document.getElementById('dataCoverageText'),
   syncFlightsBtn: document.getElementById('syncFlightsBtn'),
   syncBtnLabel: document.getElementById('syncBtnLabel'),
-  appToast: document.getElementById('appToast'),
+
   ticketModeFilters: document.getElementById('ticketModeFilters'),
-  notificationModal: document.getElementById('notificationModal'),
-  closeNotifyModalBtn: document.getElementById('closeNotifyModalBtn'),
-  markAllReadBtn: document.getElementById('markAllReadBtn'),
-  notifyCountBadge: document.getElementById('notifyCountBadge'),
-  notificationFeedList: document.getElementById('notificationFeedList'),
+  emptyMonthPanel: document.getElementById('emptyMonthPanel'),
+  emptyMonthTitle: document.getElementById('emptyMonthTitle'),
+  emptyMonthDesc: document.getElementById('emptyMonthDesc'),
+  fetchEmptyMonthBtn: document.getElementById('fetchEmptyMonthBtn'),
+
   heroSection: document.getElementById('heroSection'),
   oneWayBuilder: document.getElementById('oneWayBuilder'),
-  clearBuilderBtn: document.getElementById('clearBuilderBtn'),
   builderOutboundSlot: document.getElementById('builderOutboundSlot'),
   builderReturnSlot: document.getElementById('builderReturnSlot'),
   builderSummary: document.getElementById('builderSummary'),
-  enableNotifyBtn: document.getElementById('enableNotifyBtn'),
-  testNotifyBtn: document.getElementById('testNotifyBtn'),
-  notifyStatusHint: document.getElementById('notifyStatusHint'),
-  monthSection: document.getElementById('monthSection'),
-  monthGridSub: document.getElementById('monthGridSub'),
-  monthGrid: document.getElementById('monthGrid'),
-  clearMonthBtn: document.getElementById('clearMonthBtn'),
+  clearBuilderBtn: document.getElementById('clearBuilderBtn'),
+
+  calendarSection: document.getElementById('calendarSection'),
+  calendarHeading: document.getElementById('calendarHeading'),
+  calendarSub: document.getElementById('calendarSub'),
+  clearWeekendBtn: document.getElementById('clearWeekendBtn'),
+  refreshCalendarBtn: document.getElementById('refreshCalendarBtn'),
+  calendarGrid: document.getElementById('calendarGrid'),
+  calendarFooter: document.getElementById('calendarFooter'),
+
   filterPanel: document.getElementById('filterPanel'),
   oneWayDirectionGroup: document.getElementById('oneWayDirectionGroup'),
   oneWayDirectionFilters: document.getElementById('oneWayDirectionFilters'),
   matchSelectedOutboundWrap: document.getElementById('matchSelectedOutboundWrap'),
   matchSelectedOutboundToggle: document.getElementById('matchSelectedOutboundToggle'),
   matchSelectedOutboundText: document.getElementById('matchSelectedOutboundText'),
-  weekendScheduleGroup: document.getElementById('weekendScheduleGroup'),
-  weekendScheduleFilters: document.getElementById('weekendScheduleFilters'),
+  weekendFilterGroup: document.getElementById('weekendFilterGroup'),
+  weekendFilters: document.getElementById('weekendFilters'),
+  comboKindGroup: document.getElementById('comboKindGroup'),
+  comboKindFilters: document.getElementById('comboKindFilters'),
   maxPriceGroup: document.getElementById('maxPriceGroup'),
   maxPriceFilters: document.getElementById('maxPriceFilters'),
   airportFilters: document.getElementById('airportFilters'),
   idealTimeToggle: document.getElementById('idealTimeToggle'),
   idealTimeLabel: document.getElementById('idealTimeLabel'),
-  directOnlyToggle: document.getElementById('directOnlyToggle'),
   airlineSelect: document.getElementById('airlineSelect'),
   sortSelect: document.getElementById('sortSelect'),
+
   dealsSection: document.getElementById('dealsSection'),
   dealsHeading: document.getElementById('dealsHeading'),
   dealsCountBadge: document.getElementById('dealsCountBadge'),
   dealsList: document.getElementById('dealsList'),
+
   historySection: document.getElementById('historySection'),
+  historyHeading: document.getElementById('historyHeading'),
   historyChart: document.getElementById('historyChart'),
+
+  // Confirm Quota Modal
+  confirmQuotaModal: document.getElementById('confirmQuotaModal'),
+  confirmModalTitle: document.getElementById('confirmModalTitle'),
+  confirmModalSub: document.getElementById('confirmModalSub'),
+  confirmQuotaInfo: document.getElementById('confirmQuotaInfo'),
+  confirmWarnBox: document.getElementById('confirmWarnBox'),
+  confirmExtraOptionWrap: document.getElementById('confirmExtraOptionWrap'),
+  confirmExtraCheckbox: document.getElementById('confirmExtraCheckbox'),
+  confirmExtraLabel: document.getElementById('confirmExtraLabel'),
+  confirmProceedBtn: document.getElementById('confirmProceedBtn'),
+
+  // Partner Prices Modal
+  partnerModal: document.getElementById('partnerModal'),
+  partnerModalTitle: document.getElementById('partnerModalTitle'),
+  partnerModalSub: document.getElementById('partnerModalSub'),
+  partnerModalMeta: document.getElementById('partnerModalMeta'),
+  partnerList: document.getElementById('partnerList'),
+
+  appToast: document.getElementById('appToast'),
 };
 
-if (!TEST_NOTIFY_ENABLED && els.testNotifyBtn) {
-  els.testNotifyBtn.remove();
-  els.testNotifyBtn = null;
-}
-
-function formatVnd(amount) {
-  if (!Number.isFinite(amount)) return '—';
-  return `${new Intl.NumberFormat('vi-VN').format(Math.round(amount))}đ`;
-}
-
-function formatShortVnd(amount) {
-  if (!Number.isFinite(amount)) return '—';
-  if (amount < 1000000) return `${Math.round(amount / 1000)}k`;
-  return `${(amount / 1000000).toFixed(2).replace(/\.?0+$/, '')}tr`;
-}
-
-function getIsoWeekday(isoDate) {
-  if (!isoDate || typeof isoDate !== 'string') return null;
-  const parts = isoDate.split('-').map(Number);
-  if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return null;
-  const [y, m, d] = parts;
-  return new Date(Date.UTC(y, m - 1, d)).getUTCDay();
-}
-
-function formatDateVi(isoDate) {
-  if (!isoDate) return '';
-  const [y, m, d] = isoDate.split('-').map(Number);
-  const dt = new Date(Date.UTC(y, m - 1, d));
-  const weekdays = ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'];
-  const dow = weekdays[dt.getUTCDay()];
-  return `${dow}, ${String(d).padStart(2, '0')}/${String(m).padStart(2, '0')}/${y}`;
-}
-
-function calcNights(departDate, returnDate) {
-  const [dy, dm, dd] = departDate.split('-').map(Number);
-  const [ry, rm, rd] = returnDate.split('-').map(Number);
-  return Math.round((Date.UTC(ry, rm - 1, rd) - Date.UTC(dy, dm - 1, dd)) / 86400000);
-}
-
-function matchWeekendSchedule(departDate, returnDate, nights) {
-  const depDow = getIsoWeekday(departDate);
-  const retDow = getIsoWeekday(returnDate);
-  if (depDow === null || retDow === null) return null;
-  const n = Number.isFinite(nights) ? nights : calcNights(departDate, returnDate);
-  return (
-    WEEKEND_SCHEDULES.find((s) => s.departDow === depDow && s.returnDow === retDow && s.nights === n) ||
-    null
-  );
-}
-
-function getDealWeekendSchedule(deal) {
-  if (!deal) return null;
-  if (deal.weekendScheduleId) {
-    const found = WEEKEND_SCHEDULES.find((s) => s.id === deal.weekendScheduleId);
-    if (found) return found;
-  }
-  return matchWeekendSchedule(deal.departDate, deal.returnDate, deal.nights);
-}
-
-function isAllowedOneWayDate(isoDate, direction) {
-  const dow = getIsoWeekday(isoDate);
-  if (dow === null) return false;
-  const allowed = direction === 'outbound' ? ALLOWED_OUTBOUND_DAYS : ALLOWED_RETURN_DAYS;
-  return allowed.includes(dow);
-}
-
-function formatDateTimeVi(isoTimestamp) {
-  if (!isoTimestamp) return 'Chưa có dữ liệu';
-  const dt = new Date(isoTimestamp);
-  if (Number.isNaN(dt.getTime())) return isoTimestamp;
-  return new Intl.DateTimeFormat('vi-VN', {
-    dateStyle: 'short',
-    timeStyle: 'short',
-    timeZone: 'Asia/Ho_Chi_Minh',
-  }).format(dt);
-}
+// ============================================================
+// Helpers
+// ============================================================
 
 function escapeHtml(str) {
   return String(str ?? '')
@@ -305,731 +204,1099 @@ function escapeHtml(str) {
     .replaceAll("'", '&#39;');
 }
 
-function getEffectivePrice(deal) {
-  return deal.priceVnd;
+function isValidMonthKey(str) {
+  return typeof str === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(str.trim());
 }
 
-function buildBookingActionsHtml(deal, { variant = 'card' } = {}) {
-  const isMixed = deal.dealType === 'mixed_oneway' && deal.outboundLeg && deal.returnLeg;
-  const btnClass = variant === 'hero' ? 'btn btn-hero-main' : 'btn btn-primary';
-  const btnAltClass = variant === 'hero' ? 'btn btn-hero-sub' : 'btn btn-primary';
+function getVietnamToday() {
+  const shifted = new Date(Date.now() + 7 * 3600 * 1000);
+  const y = shifted.getUTCFullYear();
+  const m = shifted.getUTCMonth() + 1;
+  const d = shifted.getUTCDate();
+  return {
+    year: y,
+    month: m,
+    day: d,
+    todayIso: `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`,
+    monthKey: `${y}-${String(m).padStart(2, '0')}`,
+  };
+}
 
-  if (isMixed) {
-    const out = deal.outboundLeg;
-    const ret = deal.returnLeg;
-    const outUrl = getAirlineBookingUrl(out.airlineCode, out.airlineName, out.links?.airline);
-    const retUrl = getAirlineBookingUrl(ret.airlineCode, ret.airlineName, ret.links?.airline);
+function addMonthsKey(monthKey, offset) {
+  const [y, m] = monthKey.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1 + offset, 1));
+  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}`;
+}
 
-    if (out.airlineCode && ret.airlineCode && out.airlineCode !== ret.airlineCode) {
-      return `
-        <a class="${btnClass}" href="${escapeHtml(outUrl)}" target="_blank" rel="noopener noreferrer">
-          <span class="btn-text">Đặt chiều đi · ${escapeHtml(out.airlineName)}</span>
-          <span class="btn-arrow" aria-hidden="true">↗</span>
-        </a>
-        <a class="${btnAltClass}" href="${escapeHtml(retUrl)}" target="_blank" rel="noopener noreferrer">
-          <span class="btn-text">Đặt chiều về · ${escapeHtml(ret.airlineName)}</span>
-          <span class="btn-arrow" aria-hidden="true">↗</span>
-        </a>
-      `;
-    }
+function addDaysIso(isoDate, deltaDays) {
+  const [y, m, d] = isoDate.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + deltaDays));
+  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(
+    dt.getUTCDate()
+  ).padStart(2, '0')}`;
+}
 
-    const singleName = out.airlineName || deal.airlineName;
-    return `
-      <a class="${btnClass}" href="${escapeHtml(outUrl)}" target="_blank" rel="noopener noreferrer">
-        <span class="btn-text">Đặt tại ${escapeHtml(singleName)}</span>
-        <span class="btn-arrow" aria-hidden="true">↗</span>
-      </a>
-    `;
+function buildSelectableMonths() {
+  const { monthKey } = getVietnamToday();
+  const list = [];
+  for (let i = 0; i < 12; i++) {
+    list.push(addMonthsKey(monthKey, i));
   }
+  return list;
+}
 
-  const airlineUrl = getAirlineBookingUrl(deal.airlineCode, deal.airlineName, deal.links?.airline);
+function formatMonthVi(monthKey) {
+  if (!isValidMonthKey(monthKey)) return monthKey || '';
+  const [y, m] = monthKey.split('-');
+  return `Tháng ${Number(m)}/${y}`;
+}
+
+function formatVnd(amount) {
+  if (!Number.isFinite(Number(amount))) return '—';
+  return `${Math.round(Number(amount)).toLocaleString('vi-VN')}đ`;
+}
+
+function formatRoundedMillion(amount) {
+  const num = Number(amount);
+  if (!Number.isFinite(num) || num <= 0) return '—';
+  const rounded = Math.round(num / 100000) / 10;
+  return `${rounded.toFixed(1)}tr`;
+}
+
+function formatDateVi(isoDate) {
+  if (!isoDate) return '';
+  const parts = String(isoDate).split('-').map(Number);
+  if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return isoDate;
+  const [y, m, d] = parts;
+  const dow = WEEKDAYS_VI[new Date(Date.UTC(y, m - 1, d)).getUTCDay()];
+  return `${dow}, ${String(d).padStart(2, '0')}/${String(m).padStart(2, '0')}`;
+}
+
+function formatShortDM(isoDate) {
+  const parts = String(isoDate || '').split('-');
+  if (parts.length !== 3) return isoDate || '';
+  return `${parts[2]}/${parts[1]}`;
+}
+
+function formatRelativeTimeVi(isoString) {
+  if (!isoString) return 'Chưa cập nhật';
+  const ts = Date.parse(isoString);
+  if (!Number.isFinite(ts)) return isoString;
+  const dt = new Date(ts);
+  const diffMin = Math.round((Date.now() - ts) / 60000);
+  const clock = dt.toLocaleString('vi-VN', {
+    hour: '2-digit',
+    minute: '2-digit',
+    day: '2-digit',
+    month: '2-digit',
+  });
+  if (diffMin < 1) return `vừa xong (${clock})`;
+  if (diffMin < 60) return `${diffMin} phút trước (${clock})`;
+  const diffHours = Math.round(diffMin / 60);
+  if (diffHours < 24) return `${diffHours} giờ trước (${clock})`;
+  const diffDays = Math.round(diffHours / 24);
+  return `${diffDays} ngày trước (${clock})`;
+}
+
+function getAirlineOfficialUrl(code, airlineName = '', fallback = '') {
+  const upper = String(code || '').trim().toUpperCase();
+  if (upper && AIRLINE_BOOKING_URLS[upper]) return AIRLINE_BOOKING_URLS[upper];
+  if (fallback && /^https?:\/\//i.test(fallback)) return fallback;
+  const q = `${airlineName || upper || 'airline'} official booking`;
+  return `https://www.google.com/search?q=${encodeURIComponent(q)}`;
+}
+
+function getAirlineLogoUrl(code, existingUrl = '') {
+  if (existingUrl && /^https?:\/\//i.test(existingUrl)) return existingUrl;
+  const upper = String(code || '').trim().toUpperCase();
+  if (!upper || upper === 'XX') return '';
+  return `https://www.gstatic.com/flights/airline_logos/70px/${encodeURIComponent(upper)}.png`;
+}
+
+function renderAirlineLogoHtml(leg) {
+  const code = String(leg?.airlineCode || '').trim().toUpperCase();
+  const logoUrl = getAirlineLogoUrl(code, leg?.airlineLogo);
+  const initials = (code || leg?.airlineName || '✈').slice(0, 2).toUpperCase();
+  if (!logoUrl) {
+    return `<span class="logo-fallback" aria-hidden="true">${escapeHtml(initials)}</span>`;
+  }
   return `
-    <a class="${btnClass}" href="${escapeHtml(airlineUrl)}" target="_blank" rel="noopener noreferrer">
-      <span class="btn-text">Đặt tại ${escapeHtml(deal.airlineName)}</span>
-      <span class="btn-arrow" aria-hidden="true">↗</span>
-    </a>
+    <img
+      class="airline-logo"
+      src="${escapeHtml(logoUrl)}"
+      alt=""
+      loading="lazy"
+      decoding="async"
+      onerror="this.style.display='none';if(this.nextElementSibling)this.nextElementSibling.style.display='inline-flex';"
+    /><span class="logo-fallback" style="display:none" aria-hidden="true">${escapeHtml(initials)}</span>
   `;
 }
 
-function renderFlightLegRow({
-  tag,
-  tagType,
-  date,
-  airlineName,
-  time,
-  routeText,
-  isGoodTime,
-  legPriceVnd = null,
-}) {
-  const hasPrice = Number.isFinite(legPriceVnd);
+function extractDomain(rawUrl) {
+  try {
+    return new URL(String(rawUrl || '').trim()).hostname.replace(/^www\./i, '').toLowerCase();
+  } catch {
+    return '';
+  }
+}
+
+function isGoogleDomain(domain) {
+  return (
+    !domain ||
+    domain === 'google.com' ||
+    domain.endsWith('.google.com') ||
+    domain.startsWith('google.') ||
+    domain.includes('.google.')
+  );
+}
+
+function resolvePartnerDisplay(opt) {
+  const name = String(opt?.bookWith || '').trim();
+  const lower = name.toLowerCase();
+  let matched = PARTNER_DIRECTORY[lower] || null;
+  if (!matched && lower) {
+    for (const [key, entry] of Object.entries(PARTNER_DIRECTORY)) {
+      if (lower.includes(key) || key.includes(lower)) {
+        matched = entry;
+        break;
+      }
+    }
+  }
+
+  const rawUrl = String(opt?.url || '').trim();
+  const rawDomain = extractDomain(rawUrl);
+  const validDirectUrl = rawUrl && !isGoogleDomain(rawDomain) ? rawUrl : '';
+  const domain =
+    (!isGoogleDomain(rawDomain) && rawDomain) ||
+    opt?.domain ||
+    matched?.domain ||
+    (/^[a-z0-9-]+(\.[a-z]{2,})+$/i.test(lower) ? lower : '');
+
+  const url =
+    validDirectUrl ||
+    matched?.url ||
+    (domain
+      ? `https://${domain}/`
+      : `https://www.google.com/search?q=${encodeURIComponent(`${name} flight booking`)}`);
+
+  const logoUrl =
+    (opt?.logoUrl && /^https?:\/\//i.test(opt.logoUrl) ? opt.logoUrl : '') ||
+    (domain ? `https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=64` : '');
+
+  return { name, domain, url, logoUrl };
+}
+
+function renderPartnerLogoHtml(name, logoUrl) {
+  const initials = String(name || '?')
+    .trim()
+    .slice(0, 2)
+    .toUpperCase();
+  if (!logoUrl) {
+    return `<span class="partner-logo-fallback" aria-hidden="true">${escapeHtml(initials)}</span>`;
+  }
   return `
-    <div class="deal-leg ${hasPrice ? 'has-price' : ''}">
-      <span class="leg-tag leg-tag-${tagType}">${tag}</span>
+    <img
+      class="partner-logo"
+      src="${escapeHtml(logoUrl)}"
+      alt=""
+      loading="lazy"
+      decoding="async"
+      onerror="this.style.display='none';if(this.nextElementSibling)this.nextElementSibling.style.display='inline-flex';"
+    /><span class="partner-logo-fallback" style="display:none" aria-hidden="true">${escapeHtml(initials)}</span>
+  `;
+}
+
+function isDirectLeg(leg) {
+  return Boolean(leg && (leg.stops === 0 || leg.stops === undefined) && leg.isDirect !== false);
+}
+
+function isDirectDeal(deal) {
+  return Boolean(
+    deal &&
+      deal.isDirect !== false &&
+      isDirectLeg(deal.outboundLeg) &&
+      isDirectLeg(deal.returnLeg)
+  );
+}
+
+function getFreshPartnerCache(flightKey) {
+  if (!flightKey) return null;
+  const entry = state.partnerPrices?.[flightKey];
+  if (!entry || !entry.fetchedAt) return null;
+  const ts = Date.parse(entry.fetchedAt);
+  if (!Number.isFinite(ts)) return null;
+  if (Date.now() - ts >= PARTNER_CACHE_TTL_MS) return null;
+  return entry;
+}
+
+function getFridaysInMonth(monthKey) {
+  if (!isValidMonthKey(monthKey)) return [];
+  const [y, m] = monthKey.split('-').map(Number);
+  const daysInMonth = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const list = [];
+  for (let d = 1; d <= daysInMonth; d++) {
+    const iso = `${monthKey}-${String(d).padStart(2, '0')}`;
+    if (new Date(`${iso}T00:00:00Z`).getUTCDay() !== 5) continue;
+    const ret = addDaysIso(iso, 2);
+    list.push({
+      weekendId: `${iso}_${ret}`,
+      departDate: iso,
+      returnDate: ret,
+      label: `${formatShortDM(iso)} → ${formatShortDM(ret)}`,
+    });
+  }
+  return list;
+}
+
+function showToast(message, variant = 'info', durationMs = 4500) {
+  if (!els.appToast || !message) return;
+  if (state.toastTimer) {
+    clearTimeout(state.toastTimer);
+    state.toastTimer = null;
+  }
+  els.appToast.textContent = message;
+  els.appToast.className = `app-toast toast-${variant}`;
+  els.appToast.classList.remove('hidden');
+  state.toastTimer = setTimeout(() => {
+    els.appToast.classList.add('hidden');
+    state.toastTimer = null;
+  }, durationMs);
+}
+
+// ============================================================
+// Data Loading (Firebase RTDB + Static JSON Fallback)
+// ============================================================
+
+function firebaseNodeUrl(subPath, bustCache = false) {
+  const clean = String(subPath || '').trim().replace(/^\/+|\/+$/g, '');
+  const base = `${FIREBASE_BASE_URL}/${FIREBASE_ROOT}/${clean}.json`;
+  return bustCache ? `${base}?t=${Date.now()}` : base;
+}
+
+async function fetchJsonSafe(url) {
+  try {
+    const res = await fetch(url, { cache: 'no-store' });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
+async function loadInitialIndexAndPartners(bustCache = false) {
+  let indexData = null;
+  let partnerData = null;
+
+  if (FIREBASE_BASE_URL) {
+    const [fbIndex, fbPartners] = await Promise.all([
+      fetchJsonSafe(firebaseNodeUrl('index', bustCache)),
+      fetchJsonSafe(firebaseNodeUrl('partnerPrices', bustCache)),
+    ]);
+    indexData = fbIndex;
+    partnerData = fbPartners;
+  }
+
+  if (!indexData || !indexData.months || Object.keys(indexData.months).length === 0) {
+    const [localIndex, localPartners] = await Promise.all([
+      fetchJsonSafe('./data/index.json'),
+      fetchJsonSafe('./data/partner-prices.json'),
+    ]);
+    if (localIndex) indexData = localIndex;
+    if (!partnerData && localPartners) partnerData = localPartners;
+  }
+
+  state.index = {
+    defaultMonth: indexData?.defaultMonth || null,
+    updatedAt: indexData?.updatedAt || null,
+    quota: indexData?.quota || null,
+    months: indexData?.months && typeof indexData.months === 'object' ? indexData.months : {},
+  };
+
+  if (partnerData && typeof partnerData === 'object') {
+    state.partnerPrices = partnerData;
+  }
+
+  if (state.index.quota && !state.quota) {
+    state.quota = state.index.quota;
+  }
+}
+
+async function loadMonthData(monthKey, bustCache = false) {
+  let bundle = null;
+  let history = null;
+
+  if (FIREBASE_BASE_URL) {
+    const [fbBundle, fbHistory] = await Promise.all([
+      fetchJsonSafe(firebaseNodeUrl(`months/${monthKey}`, bustCache)),
+      fetchJsonSafe(firebaseNodeUrl(`history/${monthKey}`, bustCache)),
+    ]);
+    if (fbBundle && fbBundle.meta) bundle = fbBundle;
+    if (fbHistory && Array.isArray(fbHistory.points)) history = fbHistory;
+  }
+
+  if (!bundle) {
+    const localBundle = await fetchJsonSafe('./data/flights.json');
+    if (localBundle?.meta?.monthKey === monthKey) {
+      bundle = localBundle;
+    }
+  }
+  if (!history) {
+    const localHistoryMap = await fetchJsonSafe('./data/history.json');
+    if (localHistoryMap?.[monthKey]?.points) {
+      history = localHistoryMap[monthKey];
+    }
+  }
+
+  state.bundle = bundle
+    ? {
+        meta: bundle.meta,
+        deals: Array.isArray(bundle.deals) ? bundle.deals.filter(isDirectDeal) : [],
+        oneWay: {
+          outbound: Array.isArray(bundle.oneWay?.outbound)
+            ? bundle.oneWay.outbound.filter(isDirectLeg)
+            : [],
+          return: Array.isArray(bundle.oneWay?.return)
+            ? bundle.oneWay.return.filter(isDirectLeg)
+            : [],
+        },
+        calendar: bundle.calendar || null,
+      }
+    : null;
+  state.history = history || null;
+}
+
+async function refreshServerStatus(monthKey = state.selectedMonth, showToastOnClick = false) {
+  if (!navigator.onLine) return null;
+  try {
+    const res = await fetch(`/api/sync-flights?month=${encodeURIComponent(monthKey || '')}`, {
+      cache: 'no-store',
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    state.serverConfigured = Boolean(data.configured);
+    if (data.quota) state.quota = data.quota;
+    if (data.cacheStatus) state.cacheStatus = data.cacheStatus;
+    if (data.cachedMonths && Object.keys(data.cachedMonths).length > 0) {
+      state.index.months = { ...state.index.months, ...data.cachedMonths };
+    }
+    if (data.defaultMonth && !state.index.defaultMonth) {
+      state.index.defaultMonth = data.defaultMonth;
+    }
+    renderQuotaBadge();
+    renderMonthSelector();
+    renderCalendarMetaButtons();
+
+    if (showToastOnClick) {
+      if (state.quota) {
+        showToast(
+          `⚡ SerpApi (${state.quota.planName}): còn ${state.quota.totalSearchesLeft}/${state.quota.searchesPerMonth} lượt (đã dùng ${state.quota.thisMonthUsage}).`,
+          'info',
+          4000
+        );
+      } else {
+        showToast('Chưa kết nối SERPAPI_API_KEY trên server.', 'warn', 3500);
+      }
+    }
+    return data;
+  } catch {
+    return null;
+  }
+}
+
+// ============================================================
+// Filtering & Builders (chỉ chuyến bay thẳng)
+// ============================================================
+
+function getFilteredCombos() {
+  const deals = state.bundle?.deals || [];
+  const filtered = deals.filter((d) => {
+    if (!isDirectDeal(d)) return false;
+    if (state.weekendId !== 'ALL' && d.weekendId !== state.weekendId) return false;
+    if (state.comboKind !== 'all' && d.comboKind !== state.comboKind) return false;
+    if (state.maxPriceVnd > 0 && d.priceVnd > state.maxPriceVnd) return false;
+    if (state.airport !== 'ALL') {
+      if (d.destinationAirport !== state.airport && d.returnAirport !== state.airport) return false;
+    }
+    if (state.idealOnly && !d.isIdealTime) return false;
+    if (state.airline !== 'ALL') {
+      if (
+        d.outboundLeg?.airlineCode !== state.airline &&
+        d.returnLeg?.airlineCode !== state.airline
+      ) {
+        return false;
+      }
+    }
+    return true;
+  });
+
+  filtered.sort((a, b) => {
+    if (state.sortBy === 'date') {
+      const cmp = String(a.departDate).localeCompare(String(b.departDate));
+      if (cmp !== 0) return cmp;
+      return a.priceVnd - b.priceVnd;
+    }
+    if (a.priceVnd !== b.priceVnd) return a.priceVnd - b.priceVnd;
+    return String(a.departDate).localeCompare(String(b.departDate));
+  });
+
+  return filtered;
+}
+
+function getSelectedOutboundLeg() {
+  if (!state.selectedOutboundKey) return null;
+  return (
+    (state.bundle?.oneWay?.outbound || []).find((l) => l.flightKey === state.selectedOutboundKey) ||
+    null
+  );
+}
+
+function getSelectedReturnLeg() {
+  if (!state.selectedReturnKey) return null;
+  return (
+    (state.bundle?.oneWay?.return || []).find((l) => l.flightKey === state.selectedReturnKey) ||
+    null
+  );
+}
+
+function getFilteredOneWayLegs() {
+  const list =
+    state.oneWayDirection === 'outbound'
+      ? state.bundle?.oneWay?.outbound || []
+      : state.bundle?.oneWay?.return || [];
+
+  const selectedOut = getSelectedOutboundLeg();
+  const expectedReturnDate =
+    state.oneWayDirection === 'return' && selectedOut && state.matchSelectedOutbound
+      ? addDaysIso(selectedOut.departDate, 2)
+      : null;
+
+  const filtered = list.filter((leg) => {
+    if (!isDirectLeg(leg)) return false;
+    if (state.weekendId !== 'ALL') {
+      const [wkOut, wkRet] = state.weekendId.split('_');
+      if (state.oneWayDirection === 'outbound' && leg.departDate !== wkOut) return false;
+      if (state.oneWayDirection === 'return' && leg.departDate !== wkRet) return false;
+    }
+    if (expectedReturnDate && leg.departDate !== expectedReturnDate) return false;
+    if (state.airport !== 'ALL' && leg.bangkokAirport !== state.airport) return false;
+    if (state.idealOnly && !leg.isIdealTime) return false;
+    if (state.airline !== 'ALL' && leg.airlineCode !== state.airline) return false;
+    return true;
+  });
+
+  filtered.sort((a, b) => {
+    if (state.sortBy === 'date') {
+      const cmp = String(a.departDate).localeCompare(String(b.departDate));
+      if (cmp !== 0) return cmp;
+      return a.priceVnd - b.priceVnd;
+    }
+    if (a.priceVnd !== b.priceVnd) return a.priceVnd - b.priceVnd;
+    return String(a.departDate).localeCompare(String(b.departDate));
+  });
+
+  return filtered;
+}
+
+function findLegByKey(flightKey) {
+  if (!flightKey || !state.bundle) return null;
+  return (
+    (state.bundle.oneWay?.outbound || []).find((l) => l.flightKey === flightKey) ||
+    (state.bundle.oneWay?.return || []).find((l) => l.flightKey === flightKey) ||
+    null
+  );
+}
+
+// ============================================================
+// Rendering
+// ============================================================
+
+function renderQuotaBadge() {
+  if (!els.quotaBadge || !els.quotaBadgeText) return;
+  const q = state.quota;
+  els.quotaBadge.classList.remove('quota-ok', 'quota-warn', 'quota-low');
+
+  if (!q || !Number.isFinite(Number(q.totalSearchesLeft))) {
+    els.quotaBadgeText.textContent = `Quota: --/${MONTHLY_QUOTA_DEFAULT}`;
+    return;
+  }
+
+  const left = Number(q.totalSearchesLeft);
+  const total = Number(q.searchesPerMonth) || MONTHLY_QUOTA_DEFAULT;
+  els.quotaBadgeText.textContent = `Quota: ${left}/${total}`;
+  els.quotaBadge.title = `${q.planName || 'SerpApi'}: đã dùng ${q.thisMonthUsage}/${total}, còn ${left} lượt trong tháng (bấm để làm mới miễn phí)`;
+
+  if (left <= 20) els.quotaBadge.classList.add('quota-low');
+  else if (left <= 50) els.quotaBadge.classList.add('quota-warn');
+  else els.quotaBadge.classList.add('quota-ok');
+}
+
+function renderMonthSelector() {
+  const months = state.selectableMonths;
+  const cachedMap = state.index?.months || {};
+
+  els.monthSelect.innerHTML = months
+    .map((mKey) => {
+      const info = cachedMap[mKey];
+      const priceNote = info?.bestPriceVnd ? ` · từ ${formatRoundedMillion(info.bestPriceVnd)}` : '';
+      const mark = info ? ` ✓${priceNote}` : '';
+      return `<option value="${escapeHtml(mKey)}" ${mKey === state.selectedMonth ? 'selected' : ''}>${escapeHtml(
+        formatMonthVi(mKey)
+      )}${escapeHtml(mark)}</option>`;
+    })
+    .join('');
+
+  const idx = months.indexOf(state.selectedMonth);
+  els.prevMonthBtn.disabled = idx <= 0;
+  els.nextMonthBtn.disabled = idx < 0 || idx >= months.length - 1;
+}
+
+function renderMetaBar() {
+  const meta = state.bundle?.meta;
+  const isDemo = Boolean(meta?.isDemo);
+  els.demoBanner.classList.toggle('hidden', !isDemo);
+
+  if (!meta) {
+    els.lastUpdatedText.textContent = `${formatMonthVi(state.selectedMonth)}: Chưa có dữ liệu`;
+    els.dataCoverageText.textContent = '';
+    return;
+  }
+
+  els.lastUpdatedText.textContent = `Cập nhật: ${formatRelativeTimeVi(meta.updatedAt)}`;
+  const stats = meta.stats || {};
+  els.dataCoverageText.textContent = `${stats.weekendCount || 0} cuối tuần T6→CN · ${state.bundle.deals.length} combo`;
+}
+
+function renderCalendarMetaButtons() {
+  if (!els.refreshCalendarBtn) return;
+  const calFetched =
+    state.bundle?.calendar?.fetchedAt || state.cacheStatus?.calendarFetchedAt || null;
+  const isFresh = Boolean(calFetched && Date.now() - Date.parse(calFetched) < CALENDAR_CACHE_TTL_MS);
+  els.refreshCalendarBtn.textContent = '↻ Lịch giá';
+  els.refreshCalendarBtn.classList.toggle('btn-partner-cached', isFresh);
+  els.refreshCalendarBtn.classList.toggle('btn-partner-quota', !isFresh);
+  els.refreshCalendarBtn.title = isFresh
+    ? 'Lịch giá tháng đang trong thời hạn lưu 7 ngày — bấm nếu muốn tải lại'
+    : 'Chưa có hoặc đã hết hạn lịch giá — bấm để tải lịch giá tháng';
+}
+
+/**
+ * Nút Đại lý: KHÔNG ghi text "1q", "0q" hay số lượng giá.
+ * Phân biệt trạng thái đã cache (miễn phí) vs chưa cache (tốn quota) bằng màu sắc nút.
+ */
+function renderPartnerButtonHtml(leg, label = 'Đại lý', heroStyle = false) {
+  if (!leg) return '';
+  const cached = Boolean(getFreshPartnerCache(leg.flightKey));
+  const cls = heroStyle
+    ? `btn btn-hero-partner ${cached ? 'btn-hero-partner-cached' : 'btn-hero-partner-quota'}`
+    : `btn btn-partner ${cached ? 'btn-partner-cached' : 'btn-partner-quota'}`;
+  const tooltip = cached
+    ? 'Đã lưu cache 24h — mở xem miễn phí (không tốn quota)'
+    : 'Chưa lưu cache — tra cứu đại lý từ SerpApi (tốn 1 quota, lưu 24h)';
+
+  return `
+    <button
+      type="button"
+      class="${cls}"
+      data-compare-partner="${escapeHtml(leg.flightKey)}"
+      title="${escapeHtml(tooltip)}"
+    >
+      🏪 ${escapeHtml(label)}
+    </button>
+  `;
+}
+
+/**
+ * Mỗi chặng chỉ giữ duy nhất logo + tên hãng bay (ẩn mã chuyến bay, thời lượng, bay thẳng).
+ */
+function renderLegRowHtml(leg, tagLabel, tagClass) {
+  return `
+    <div class="deal-leg">
+      <span class="leg-tag ${tagClass}">${tagLabel}</span>
       <div class="leg-main">
-        <span class="leg-date">${formatDateVi(date)}</span>
-        <span class="leg-airline" title="${escapeHtml(airlineName)}">${escapeHtml(airlineName)}</span>
+        <span class="leg-date">${escapeHtml(formatDateVi(leg.departDate))}</span>
+        <span class="leg-airline">
+          ${renderAirlineLogoHtml(leg)}
+          <span class="leg-airline-name">${escapeHtml(leg.airlineName)}</span>
+        </span>
       </div>
       <div class="leg-right">
-        <span class="leg-time ${isGoodTime ? 'good' : ''}">${escapeHtml(time || '—')} · ${escapeHtml(routeText)}</span>
-        ${hasPrice ? `<span class="leg-price">${formatVnd(legPriceVnd)}</span>` : ''}
+        <span class="leg-time ${leg.isIdealTime ? 'good' : ''}">
+          ${escapeHtml(leg.departureTime)}–${escapeHtml(leg.arrivalTime || '--:--')} · ${escapeHtml(
+            leg.originAirport
+          )}→${escapeHtml(leg.destinationAirport)}
+        </span>
+        <span class="leg-price">${formatVnd(leg.priceVnd)}</span>
       </div>
     </div>
   `;
 }
 
-function getOneWayLegById(direction, id) {
-  if (!id) return null;
-  const list = state.snapshot?.oneWay?.[direction] || [];
-  return list.find((l) => l.id === id) || null;
-}
-
-function matchesDealFilters(deal, { ignoreMonth = false } = {}) {
-  const dealType = deal.dealType || 'roundtrip';
-  if (state.ticketMode === 'roundtrip' && dealType !== 'roundtrip') return false;
-  if (state.ticketMode === 'mixed_oneway' && dealType !== 'mixed_oneway') return false;
-
-  if (!ignoreMonth && state.selectedMonth && deal.month !== state.selectedMonth) return false;
-
-  const schedule = getDealWeekendSchedule(deal);
-  if (state.weekendSchedule === 'weekend' && !schedule) return false;
-  if (
-    state.weekendSchedule !== 'all' &&
-    state.weekendSchedule !== 'weekend' &&
-    schedule?.id !== state.weekendSchedule
-  ) {
-    return false;
+function renderHero(combos) {
+  if (!state.bundle || state.ticketMode !== 'combo') {
+    els.heroSection.classList.add('hidden');
+    return;
   }
+  els.heroSection.classList.remove('hidden');
 
-  if (state.maxPriceVnd > 0 && getEffectivePrice(deal) > state.maxPriceVnd) return false;
-
-  if (state.airport !== 'ALL') {
-    const retAirport = deal.returnAirport || deal.destinationAirport;
-    if (deal.destinationAirport !== state.airport || retAirport !== state.airport) return false;
-  }
-
-  if (state.idealTimeOnly && !deal.isIdealTime) return false;
-  if (state.directOnly && !deal.isDirect) return false;
-
-  if (state.airline !== 'ALL') {
-    const codes = deal.airlineCodes || [deal.airlineCode];
-    if (!codes.includes(state.airline)) return false;
-  }
-
-  return true;
-}
-
-function getFilteredDeals(options = {}) {
-  const deals = state.snapshot?.deals || [];
-  const filtered = deals.filter((d) => matchesDealFilters(d, options));
-  return filtered.sort((a, b) => {
-    const priA = getDealWeekendSchedule(a)?.priority ? 1 : 0;
-    const priB = getDealWeekendSchedule(b)?.priority ? 1 : 0;
-
-    if (state.sort === 'date') {
-      const cmp = a.departDate.localeCompare(b.departDate);
-      if (cmp !== 0) return cmp;
-      if (priA !== priB) return priB - priA;
-      return getEffectivePrice(a) - getEffectivePrice(b);
-    }
-
-    // Mặc định: ưu tiên T6 → CN lên đầu, sau đó mới sắp theo giá rẻ nhất
-    if (priA !== priB) return priB - priA;
-    const priceDiff = getEffectivePrice(a) - getEffectivePrice(b);
-    if (priceDiff !== 0) return priceDiff;
-    return a.departDate.localeCompare(b.departDate);
-  });
-}
-
-function matchesOneWayFilters(leg, { ignoreMonth = false } = {}) {
-  if (!ignoreMonth && state.selectedMonth && leg.month !== state.selectedMonth) return false;
-  if (state.airport !== 'ALL' && leg.bangkokAirport !== state.airport) return false;
-  if (state.idealTimeOnly && !leg.isPreferredTime) return false;
-  if (state.directOnly && !leg.isDirect) return false;
-  if (state.airline !== 'ALL' && leg.airlineCode !== state.airline) return false;
-
-  if (
-    state.oneWayDirection === 'return' &&
-    state.matchSelectedOutbound &&
-    state.selectedOutboundId
-  ) {
-    const selectedOut = getOneWayLegById('outbound', state.selectedOutboundId);
-    if (selectedOut) {
-      const nights = calcNights(selectedOut.date, leg.date);
-      if (nights < 2 || nights > 4) return false;
-    }
-  }
-
-  return true;
-}
-
-function getFilteredOneWayLegs(options = {}) {
-  const legs = state.snapshot?.oneWay?.[state.oneWayDirection] || [];
-  const filtered = legs.filter((l) => matchesOneWayFilters(l, options));
-  return filtered.sort((a, b) => {
-    if (state.sort === 'date') {
-      const cmp = a.date.localeCompare(b.date);
-      if (cmp !== 0) return cmp;
-    }
-    return a.priceVnd - b.priceVnd;
-  });
-}
-
-function renderMeta() {
-  const snap = state.snapshot;
-  if (!snap) return;
-
-  els.demoBanner.classList.toggle('hidden', snap.mode !== 'demo');
-  els.lastUpdatedText.textContent = `Cập nhật: ${formatDateTimeVi(snap.updatedAt)} (UTC+7)`;
-  const allDeals = snap.deals || [];
-  const rtCount = allDeals.filter((d) => (d.dealType || 'roundtrip') === 'roundtrip').length;
-  const mixCount = allDeals.filter((d) => d.dealType === 'mixed_oneway').length;
-  const monthsWithDeals = new Set(allDeals.map((d) => d.month)).size;
-  els.dataCoverageText.textContent = `${monthsWithDeals}/12 tháng · ${rtCount} khứ hồi · ${mixCount} ghép 1 chiều`;
-}
-
-function renderModeVisibility() {
-  const isOneWay = state.ticketMode === 'oneway';
-
-  els.heroSection.classList.toggle('hidden', isOneWay);
-  els.oneWayBuilder.classList.toggle('hidden', !isOneWay);
-  els.oneWayDirectionGroup.classList.toggle('hidden', !isOneWay);
-  els.weekendScheduleGroup.classList.toggle('hidden', isOneWay);
-  els.maxPriceGroup.classList.toggle('hidden', isOneWay);
-
-  if (isOneWay) {
-    els.idealTimeLabel.textContent =
-      state.oneWayDirection === 'outbound'
-        ? 'Giờ đẹp chiều đi (05:00 – 14:00)'
-        : 'Giờ đẹp chiều về (15:00 – 23:59)';
-    els.monthGridSub.textContent =
-      state.oneWayDirection === 'outbound'
-        ? 'Giá vé 1 chiều đi SGN → BKK/DMK thấp nhất theo tháng · Bấm tháng để xem toàn bộ'
-        : 'Giá vé 1 chiều về BKK/DMK → SGN thấp nhất theo tháng · Bấm tháng để xem toàn bộ';
-
-    const selectedOut = getOneWayLegById('outbound', state.selectedOutboundId);
-    const showMatchToggle = state.oneWayDirection === 'return' && Boolean(selectedOut);
-    els.matchSelectedOutboundWrap.classList.toggle('hidden', !showMatchToggle);
-    if (selectedOut) {
-      els.matchSelectedOutboundText.textContent = `Chỉ hiện chiều về 2–4 đêm (đi ${formatDateVi(
-        selectedOut.date
-      )})`;
-    }
-  } else {
-    els.idealTimeLabel.textContent = 'Giờ đẹp (Đi 05–14h · Về 15–24h)';
-    els.monthGridSub.textContent =
-      state.maxPriceVnd > 0
-        ? `Đang lọc mức giá ≤ ${formatVnd(state.maxPriceVnd)} · Bấm vào tháng bất kỳ để xem toàn bộ vé tháng đó`
-        : 'Bấm vào tháng để xem toàn bộ vé tháng đó · Tháng sáng màu là khớp bộ lọc hiện tại';
-  }
-}
-
-function renderHero(filteredDeals) {
-  const best = filteredDeals[0];
-  if (!best) {
+  if (combos.length === 0) {
     els.heroSection.innerHTML = `
       <div class="hero-top">
-        <span class="hero-kicker">Chưa có deal khớp bộ lọc hiện tại</span>
+        <span class="hero-kicker">Không có combo khớp bộ lọc</span>
+        <span class="hero-badge">${escapeHtml(formatMonthVi(state.selectedMonth))}</span>
       </div>
-      <p style="margin: 6px 0 0; font-size: 14px; opacity: 0.92;">
-        Thử đổi mức giá tối đa, lịch cuối tuần, sân bay hoặc chọn tháng khác để xem thêm vé năm 2027.
+      <p style="margin: 6px 0 0; font-size: 13px; opacity: 0.92;">
+        Thử nới lỏng bộ lọc (tắt <strong>Giờ đẹp</strong>, tăng <strong>Mức giá tối đa</strong> hoặc chọn <strong>Tất cả tuần</strong>).
       </p>
     `;
     return;
   }
 
-  const price = getEffectivePrice(best);
-  const isMixed = best.dealType === 'mixed_oneway' && best.outboundLeg && best.returnLeg;
-  const schedule = getDealWeekendSchedule(best);
-  const scheduleTag = schedule
-    ? schedule.priority
-      ? `★ ${schedule.label}`
-      : schedule.label
-    : best.tripLabel;
+  const best = combos[0];
+  const out = best.outboundLeg;
+  const ret = best.returnLeg;
+  const airportBadge = best.sameAirport
+    ? best.destinationAirport
+    : `${best.destinationAirport}/${best.returnAirport}`;
+  const kindBadge = best.sameAirline ? 'Cùng hãng' : 'Ghép 2 hãng';
 
-  const outAirport = best.destinationAirport;
-  const retAirport = best.returnAirport || best.destinationAirport;
-  const outAirlineName = isMixed ? best.outboundLeg.airlineName : best.airlineName;
-  const retAirlineName = isMixed ? best.returnLeg.airlineName : best.airlineName;
+  const outUrl = getAirlineOfficialUrl(out.airlineCode, out.airlineName, out.bookingUrl);
+  const retUrl = getAirlineOfficialUrl(ret.airlineCode, ret.airlineName, ret.bookingUrl);
 
-  const badgeText = isMixed
-    ? `Ghép 1 chiều · ${scheduleTag}`
-    : `${scheduleTag} · ${outAirport}`;
-
-  const actionsHtml = buildBookingActionsHtml(best, { variant: 'hero' });
+  const bookingButtons = best.sameAirline
+    ? `<a class="btn btn-hero-main" href="${escapeHtml(outUrl)}" target="_blank" rel="noopener noreferrer">
+         <span class="btn-text">Đặt tại ${escapeHtml(out.airlineName)}</span>
+         <span class="btn-arrow">↗</span>
+       </a>`
+    : `<a class="btn btn-hero-main" href="${escapeHtml(outUrl)}" target="_blank" rel="noopener noreferrer">
+         <span class="btn-text">Đi · ${escapeHtml(out.airlineName)}</span>
+         <span class="btn-arrow">↗</span>
+       </a>
+       <a class="btn btn-hero-sub" href="${escapeHtml(retUrl)}" target="_blank" rel="noopener noreferrer">
+         <span class="btn-text">Về · ${escapeHtml(ret.airlineName)}</span>
+         <span class="btn-arrow">↗</span>
+       </a>`;
 
   els.heroSection.innerHTML = `
     <div class="hero-top">
-      <span class="hero-kicker">${
-        schedule?.priority
-          ? '🏆 Ưu tiên T6 → CN rẻ nhất'
-          : state.weekendSchedule === 'all'
-            ? '🏆 Vé rẻ nhất khớp bộ lọc'
-            : '🏆 Vé cuối tuần rẻ nhất khớp bộ lọc'
-      }</span>
-      <span class="hero-badge">${escapeHtml(badgeText)}</span>
+      <span class="hero-kicker">★ Rẻ nhất ${escapeHtml(formatMonthVi(state.selectedMonth))}</span>
+      <span class="hero-badge">${escapeHtml(best.weekendLabel)} · ${escapeHtml(airportBadge)} · ${kindBadge}</span>
     </div>
     <div class="hero-price-row">
-      <span class="hero-price">${formatVnd(price)}</span>
-      <span class="hero-per">/ khứ hồi 1 người</span>
+      <span class="hero-price">${formatVnd(best.priceVnd)}</span>
+      <span class="hero-per">Khứ hồi T6 → CN · 1 người lớn</span>
     </div>
     <div class="hero-legs">
-      ${renderFlightLegRow({
-        tag: 'Đi',
-        tagType: 'out',
-        date: best.departDate,
-        airlineName: outAirlineName,
-        time: best.departTime,
-        routeText: `SGN→${outAirport}`,
-        isGoodTime: best.isPreferredOutbound,
-        legPriceVnd: isMixed ? best.outboundLeg.priceVnd : null,
-      })}
-      ${renderFlightLegRow({
-        tag: 'Về',
-        tagType: 'ret',
-        date: best.returnDate,
-        airlineName: retAirlineName,
-        time: best.returnTime,
-        routeText: `${retAirport}→SGN`,
-        isGoodTime: best.isPreferredReturn,
-        legPriceVnd: isMixed ? best.returnLeg.priceVnd : null,
-      })}
+      ${renderLegRowHtml(out, 'Đi', 'leg-tag-out')}
+      ${renderLegRowHtml(ret, 'Về', 'leg-tag-ret')}
     </div>
-    <div class="hero-actions">${actionsHtml}</div>
+    <div class="hero-partner-row">
+      ${renderPartnerButtonHtml(out, 'Đại lý chiều đi', true)}
+      ${renderPartnerButtonHtml(ret, 'Đại lý chiều về', true)}
+    </div>
+    <div class="hero-actions">
+      ${bookingButtons}
+    </div>
   `;
 }
 
+function renderCalendar() {
+  const monthKey = state.selectedMonth;
+  els.calendarHeading.textContent = `Lịch giá ${formatMonthVi(monthKey)}`;
+  renderCalendarMetaButtons();
+
+  const [year, month] = monthKey.split('-').map(Number);
+  const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const firstDow = new Date(Date.UTC(year, month - 1, 1)).getUTCDay();
+  const leadingBlanks = (firstDow + 6) % 7;
+
+  const { todayIso } = getVietnamToday();
+  const calendarDays = state.bundle?.calendar?.days || [];
+  const priceByDate = new Map(calendarDays.map((d) => [d.outboundDate, d]));
+
+  const fridayDealsMin = new Map();
+  for (const deal of state.bundle?.deals || []) {
+    if (!isDirectDeal(deal)) continue;
+    if (state.idealOnly && !deal.isIdealTime) continue;
+    const prev = fridayDealsMin.get(deal.departDate);
+    if (!prev || deal.priceVnd < prev) {
+      fridayDealsMin.set(deal.departDate, deal.priceVnd);
+    }
+  }
+
+  const cells = [];
+  for (let i = 0; i < leadingBlanks; i++) {
+    cells.push('<div class="cal-cell cal-empty" aria-hidden="true"></div>');
+  }
+
+  for (let day = 1; day <= daysInMonth; day++) {
+    const iso = `${monthKey}-${String(day).padStart(2, '0')}`;
+    const dow = new Date(`${iso}T00:00:00Z`).getUTCDay();
+    const isFriday = dow === 5;
+    const isPast = iso < todayIso;
+    const retIso = addDaysIso(iso, 2);
+    const wkId = `${iso}_${retIso}`;
+    const isActive = isFriday && state.weekendId === wkId;
+
+    const calInfo = priceByDate.get(iso);
+    const hasDetailedDeals = fridayDealsMin.has(iso);
+    const displayPrice = calInfo?.priceVnd ?? (isFriday ? fridayDealsMin.get(iso) : null);
+
+    const classes = ['cal-cell'];
+    if (isPast) classes.push('cal-past');
+    if (calInfo?.lowPrice) classes.push('cal-low');
+    if (isFriday) classes.push('cal-friday');
+    if (isActive) classes.push('cal-active');
+
+    const priceHtml = displayPrice
+      ? `<span class="cal-price">${formatRoundedMillion(displayPrice)}</span>`
+      : `<span class="cal-price-empty">—</span>`;
+
+    const titleParts = [`${formatDateVi(iso)} → ${formatDateVi(retIso)} (2 đêm)`];
+    if (displayPrice) titleParts.push(`Từ ${formatVnd(displayPrice)}`);
+    if (isFriday) titleParts.push('Bấm để lọc vé T6 → CN tuần này');
+
+    if (isFriday) {
+      cells.push(`
+        <button
+          type="button"
+          class="${classes.join(' ')}"
+          data-cal-weekend="${escapeHtml(wkId)}"
+          title="${escapeHtml(titleParts.join(' · '))}"
+        >
+          <div class="cal-day-row">
+            <span class="cal-day-num">${day}</span>
+            ${hasDetailedDeals ? '<span class="cal-fri-dot" title="Có dữ liệu chi tiết"></span>' : ''}
+          </div>
+          ${priceHtml}
+        </button>
+      `);
+    } else {
+      cells.push(`
+        <div class="${classes.join(' ')}" title="${escapeHtml(titleParts.join(' · '))}">
+          <div class="cal-day-row">
+            <span class="cal-day-num">${day}</span>
+          </div>
+          ${priceHtml}
+        </div>
+      `);
+    }
+  }
+
+  els.calendarGrid.innerHTML = cells.join('');
+  els.clearWeekendBtn.classList.toggle('hidden', state.weekendId === 'ALL');
+
+  const calFetchedAt = state.bundle?.calendar?.fetchedAt;
+  const calAgeText = calFetchedAt
+    ? `Lịch giá cập nhật: ${formatRelativeTimeVi(calFetchedAt)}`
+    : 'Chưa có dữ liệu lịch giá tháng này · Bấm "↻ Lịch giá" để tải';
+
+  els.calendarFooter.innerHTML = `
+    <div class="cal-legend">
+      <span class="cal-legend-item"><span class="cal-swatch cal-swatch-low"></span>Giá đáy tháng</span>
+      <span class="cal-legend-item"><span class="cal-swatch cal-swatch-fri"></span>Thứ 6 (bấm lọc T6→CN)</span>
+    </div>
+    <span>${escapeHtml(calAgeText)}</span>
+  `;
+}
+
+function renderWeekendFilterPills() {
+  const weekends = state.bundle?.meta?.weekends?.length
+    ? state.bundle.meta.weekends
+    : getFridaysInMonth(state.selectedMonth);
+
+  const buttons = [
+    `<button type="button" class="pill ${state.weekendId === 'ALL' ? 'active' : ''}" data-weekend="ALL">Tất cả (${weekends.length} tuần)</button>`,
+    ...weekends.map(
+      (wk) =>
+        `<button type="button" class="pill ${state.weekendId === wk.weekendId ? 'active' : ''}" data-weekend="${escapeHtml(
+          wk.weekendId
+        )}">${escapeHtml(wk.label)}</button>`
+    ),
+  ];
+
+  els.weekendFilters.innerHTML = buttons.join('');
+}
+
+function populateAirlineSelect() {
+  const map = new Map();
+  for (const leg of [
+    ...(state.bundle?.oneWay?.outbound || []),
+    ...(state.bundle?.oneWay?.return || []),
+  ]) {
+    if (leg.airlineCode) {
+      map.set(leg.airlineCode, leg.airlineName || leg.airlineCode);
+    }
+  }
+
+  const sorted = Array.from(map.entries()).sort((a, b) => a[1].localeCompare(b[1]));
+  if (state.airline !== 'ALL' && !map.has(state.airline)) {
+    state.airline = 'ALL';
+  }
+
+  els.airlineSelect.innerHTML =
+    '<option value="ALL">Tất cả hãng</option>' +
+    sorted
+      .map(
+        ([code, name]) =>
+          `<option value="${escapeHtml(code)}">${escapeHtml(name)} (${escapeHtml(code)})</option>`
+      )
+      .join('');
+  els.airlineSelect.value = state.airline;
+}
+
 function renderOneWayBuilder() {
-  const out = getOneWayLegById('outbound', state.selectedOutboundId);
-  const ret = getOneWayLegById('return', state.selectedReturnId);
+  const isOneWay = state.ticketMode === 'oneway' && Boolean(state.bundle);
+  els.oneWayBuilder.classList.toggle('hidden', !isOneWay);
+  if (!isOneWay) return;
+
+  const out = getSelectedOutboundLeg();
+  const ret = getSelectedReturnLeg();
 
   els.clearBuilderBtn.classList.toggle('hidden', !out && !ret);
 
   if (out) {
-    els.builderOutboundSlot.classList.add('filled');
+    els.builderOutboundSlot.className = 'builder-slot filled';
     els.builderOutboundSlot.innerHTML = `
       <div class="builder-slot-head">
-        <span>✈ Chiều đi (SGN → ${escapeHtml(out.bangkokAirport)})</span>
-        <button type="button" class="btn-link" data-clear-slot="outbound">Bỏ chọn</button>
+        <span>✈ Chiều đi (Thứ 6)</span>
+        <button type="button" class="btn-link" data-clear-slot="outbound">Đổi</button>
       </div>
-      <div class="builder-slot-main">${formatDateVi(out.date)} · ${escapeHtml(out.time || '—')} · ${formatVnd(out.priceVnd)}</div>
-      <div class="builder-slot-sub">${escapeHtml(out.airlineName)} ${out.isDirect ? '· Bay thẳng' : `· ${out.transfers} dừng`}</div>
+      <div class="builder-slot-main">${escapeHtml(formatDateVi(out.departDate))} · ${escapeHtml(
+        out.departureTime
+      )} (${escapeHtml(out.originAirport)}→${escapeHtml(out.destinationAirport)})</div>
+      <div class="builder-slot-sub" style="display:flex;align-items:center;gap:6px;margin-top:4px;">
+        ${renderAirlineLogoHtml(out)}
+        <span>${escapeHtml(out.airlineName)} · <strong>${formatVnd(out.priceVnd)}</strong></span>
+      </div>
     `;
   } else {
-    els.builderOutboundSlot.classList.remove('filled');
+    els.builderOutboundSlot.className = 'builder-slot';
     els.builderOutboundSlot.innerHTML = `
-      <div class="builder-slot-head"><span>✈ Chiều đi (SGN → BKK/DMK)</span></div>
-      <div class="builder-slot-sub">Bấm <strong>Chọn làm chiều đi</strong> ở danh sách bên dưới.</div>
+      <div class="builder-slot-head"><span>✈ Chiều đi (Thứ 6)</span></div>
+      <div class="builder-slot-sub">Chọn 1 chuyến chiều đi ở danh sách bên dưới</div>
     `;
   }
 
   if (ret) {
-    els.builderReturnSlot.classList.add('filled');
+    els.builderReturnSlot.className = 'builder-slot filled';
     els.builderReturnSlot.innerHTML = `
       <div class="builder-slot-head">
-        <span>↩ Chiều về (${escapeHtml(ret.bangkokAirport)} → SGN)</span>
-        <button type="button" class="btn-link" data-clear-slot="return">Bỏ chọn</button>
+        <span>↩ Chiều về (Chủ Nhật)</span>
+        <button type="button" class="btn-link" data-clear-slot="return">Đổi</button>
       </div>
-      <div class="builder-slot-main">${formatDateVi(ret.date)} · ${escapeHtml(ret.time || '—')} · ${formatVnd(ret.priceVnd)}</div>
-      <div class="builder-slot-sub">${escapeHtml(ret.airlineName)} ${ret.isDirect ? '· Bay thẳng' : `· ${ret.transfers} dừng`}</div>
+      <div class="builder-slot-main">${escapeHtml(formatDateVi(ret.departDate))} · ${escapeHtml(
+        ret.departureTime
+      )} (${escapeHtml(ret.originAirport)}→${escapeHtml(ret.destinationAirport)})</div>
+      <div class="builder-slot-sub" style="display:flex;align-items:center;gap:6px;margin-top:4px;">
+        ${renderAirlineLogoHtml(ret)}
+        <span>${escapeHtml(ret.airlineName)} · <strong>${formatVnd(ret.priceVnd)}</strong></span>
+      </div>
     `;
   } else {
-    els.builderReturnSlot.classList.remove('filled');
+    els.builderReturnSlot.className = 'builder-slot';
     els.builderReturnSlot.innerHTML = `
-      <div class="builder-slot-head"><span>↩ Chiều về (BKK/DMK → SGN)</span></div>
-      <div class="builder-slot-sub">
-        ${
-          out
-            ? `<button type="button" class="btn-link" id="jumpToMatchingReturnBtn" style="padding:0;">→ Xem ngay vé chiều về 2–4 đêm</button>`
-            : 'Chuyển sang tab Chiều về để chọn chuyến về.'
-        }
-      </div>
+      <div class="builder-slot-head"><span>↩ Chiều về (Chủ Nhật)</span></div>
+      <div class="builder-slot-sub">Chọn 1 chuyến chiều về ở danh sách bên dưới</div>
     `;
   }
 
   if (out && ret) {
-    els.builderSummary.classList.remove('hidden');
-    const nights = calcNights(out.date, ret.date);
+    const validOrder = ret.departDate > out.departDate;
     const total = out.priceVnd + ret.priceVnd;
-    const schedule = matchWeekendSchedule(out.date, ret.date, nights);
+    els.builderSummary.classList.remove('hidden');
+    els.builderSummary.classList.toggle('invalid', !validOrder);
 
-    if (nights < 1) {
-      els.builderSummary.classList.add('invalid');
-      els.builderSummary.innerHTML = `
-        <strong>Ngày về (${formatDateVi(ret.date)}) phải sau ngày đi (${formatDateVi(out.date)}).</strong>
-        <span>Vui lòng chọn lại ngày về phù hợp.</span>
-      `;
+    if (!validOrder) {
+      els.builderSummary.innerHTML =
+        '<strong>Ngày về phải sau ngày đi!</strong> Vui lòng chọn lại chuyến chiều về phù hợp.';
     } else {
-      els.builderSummary.classList.remove('invalid');
-      const label = schedule ? schedule.label : `${nights + 1}N${nights}Đ`;
-      const isIdeal = out.isPreferredTime && ret.isPreferredTime;
-      const mixedAirportNote =
-        out.bangkokAirport !== ret.bangkokAirport
-          ? ` · Đi ${out.bangkokAirport} / Về ${ret.bangkokAirport}`
-          : ` · ${out.bangkokAirport}`;
-
-      const outUrl = getAirlineBookingUrl(out.airlineCode, out.airlineName, out.links?.airline);
-      const retUrl = getAirlineBookingUrl(ret.airlineCode, ret.airlineName, ret.links?.airline);
-      const builderActionsHtml =
-        out.airlineCode && ret.airlineCode && out.airlineCode !== ret.airlineCode
-          ? `
-            <a class="btn btn-primary" href="${escapeHtml(outUrl)}" target="_blank" rel="noopener noreferrer">
-              <span class="btn-text">Đặt chiều đi · ${escapeHtml(out.airlineName)}</span>
-              <span class="btn-arrow" aria-hidden="true">↗</span>
-            </a>
-            <a class="btn btn-primary" href="${escapeHtml(retUrl)}" target="_blank" rel="noopener noreferrer">
-              <span class="btn-text">Đặt chiều về · ${escapeHtml(ret.airlineName)}</span>
-              <span class="btn-arrow" aria-hidden="true">↗</span>
-            </a>
-          `
-          : `
-            <a class="btn btn-primary" href="${escapeHtml(outUrl)}" target="_blank" rel="noopener noreferrer">
-              <span class="btn-text">Đặt tại ${escapeHtml(out.airlineName)}</span>
-              <span class="btn-arrow" aria-hidden="true">↗</span>
-            </a>
-          `;
-
+      const outUrl = getAirlineOfficialUrl(out.airlineCode, out.airlineName, out.bookingUrl);
+      const retUrl = getAirlineOfficialUrl(ret.airlineCode, ret.airlineName, ret.bookingUrl);
       els.builderSummary.innerHTML = `
         <div class="builder-summary-top">
-          <div>
-            <span class="builder-total-price">${formatVnd(total)}</span>
-            <span style="font-size: 12px; color: var(--text-muted);">
-              (${escapeHtml(label)}${mixedAirportNote}${isIdeal ? ' · Giờ đẹp' : ''})
-            </span>
-          </div>
-          <span class="badge badge-mix">Tổng 2 chiều</span>
+          <span>Tổng combo tự ghép (${escapeHtml(formatShortDM(out.departDate))} → ${escapeHtml(
+            formatShortDM(ret.departDate)
+          )})</span>
+          <span class="builder-total-price">${formatVnd(total)}</span>
         </div>
-        <div class="deal-actions">${builderActionsHtml}</div>
+        <div class="partner-btn-row">
+          ${renderPartnerButtonHtml(out, 'Đại lý chiều đi')}
+          ${renderPartnerButtonHtml(ret, 'Đại lý chiều về')}
+        </div>
+        <div class="deal-actions">
+          <a class="btn btn-primary" href="${escapeHtml(outUrl)}" target="_blank" rel="noopener noreferrer">
+            <span class="btn-text">Đặt đi · ${escapeHtml(out.airlineName)}</span>
+            <span class="btn-arrow">↗</span>
+          </a>
+          <a class="btn btn-ghost" href="${escapeHtml(retUrl)}" target="_blank" rel="noopener noreferrer">
+            <span class="btn-text">Đặt về · ${escapeHtml(ret.airlineName)}</span>
+            <span class="btn-arrow">↗</span>
+          </a>
+        </div>
       `;
     }
   } else {
     els.builderSummary.classList.add('hidden');
   }
-}
 
-function hasAnyActiveFilter() {
-  return (
-    state.weekendSchedule !== 'all' ||
-    state.maxPriceVnd > 0 ||
-    state.airport !== 'ALL' ||
-    state.idealTimeOnly ||
-    state.directOnly ||
-    state.airline !== 'ALL'
-  );
-}
-
-function renderMonthGrid() {
-  const isOneWay = state.ticketMode === 'oneway';
-  const monthMatched = new Map();
-  const monthAll = new Map();
-
-  if (isOneWay) {
-    const allLegs = state.snapshot?.oneWay?.[state.oneWayDirection] || [];
-    for (const leg of allLegs) {
-      if (!leg.month?.startsWith('2027-')) continue;
-      const prev = monthAll.get(leg.month);
-      if (!prev || leg.priceVnd < prev.price) {
-        monthAll.set(leg.month, { price: leg.priceVnd, count: (prev?.count || 0) + 1 });
-      } else {
-        prev.count += 1;
-      }
-    }
-
-    const filteredLegs = getFilteredOneWayLegs({ ignoreMonth: true });
-    for (const leg of filteredLegs) {
-      if (!leg.month?.startsWith('2027-')) continue;
-      const prev = monthMatched.get(leg.month);
-      if (!prev || leg.priceVnd < prev.price) {
-        monthMatched.set(leg.month, { price: leg.priceVnd, count: (prev?.count || 0) + 1 });
-      } else {
-        prev.count += 1;
-      }
-    }
-  } else {
-    const modeDeals = (state.snapshot?.deals || []).filter((d) => {
-      const dealType = d.dealType || 'roundtrip';
-      if (state.ticketMode === 'roundtrip' && dealType !== 'roundtrip') return false;
-      if (state.ticketMode === 'mixed_oneway' && dealType !== 'mixed_oneway') return false;
-      return true;
-    });
-
-    for (const deal of modeDeals) {
-      const price = getEffectivePrice(deal);
-      const prev = monthAll.get(deal.month);
-      if (!prev || price < prev.price) {
-        monthAll.set(deal.month, { price, count: (prev?.count || 0) + 1 });
-      } else {
-        prev.count += 1;
-      }
-    }
-
-    const dealsIgnoringMonth = getFilteredDeals({ ignoreMonth: true });
-    for (const deal of dealsIgnoringMonth) {
-      const price = getEffectivePrice(deal);
-      const prev = monthMatched.get(deal.month);
-      if (!prev || price < prev.price) {
-        monthMatched.set(deal.month, { price, count: (prev?.count || 0) + 1 });
-      } else {
-        prev.count += 1;
-      }
-    }
+  const showMatch = Boolean(out && state.oneWayDirection === 'return');
+  els.matchSelectedOutboundWrap.classList.toggle('hidden', !showMatch);
+  if (showMatch) {
+    const expectedSun = addDaysIso(out.departDate, 2);
+    els.matchSelectedOutboundText.textContent = `Chỉ hiện Chủ Nhật ${formatShortDM(
+      expectedSun
+    )} khớp T6 ${formatShortDM(out.departDate)}`;
   }
-
-  const prices = Array.from(monthMatched.values()).map((v) => v.price);
-  const minPrice = prices.length ? Math.min(...prices) : 0;
-  const maxPrice = prices.length ? Math.max(...prices) : 0;
-
-  els.clearMonthBtn.classList.toggle('hidden', !state.selectedMonth && !hasAnyActiveFilter());
-
-  const html = [];
-  for (let m = 1; m <= 12; m++) {
-    const monthKey = `2027-${String(m).padStart(2, '0')}`;
-    const matched = monthMatched.get(monthKey);
-    const unfiltered = monthAll.get(monthKey);
-    const isActive = state.selectedMonth === monthKey;
-
-    if (!unfiltered && !matched) {
-      html.push(`
-        <button type="button" class="month-tile unavailable" disabled>
-          <span class="month-name">Tháng ${m}</span>
-          <span class="month-price">—</span>
-          <span class="month-note">Chưa mở bán</span>
-        </button>
-      `);
-      continue;
-    }
-
-    if (!matched && unfiltered) {
-      const note = state.maxPriceVnd > 0 ? `${unfiltered.count} vé · ngoài giá` : `${unfiltered.count} vé · khác lọc`;
-      html.push(`
-        <button type="button" class="month-tile tier-muted ${isActive ? 'active' : ''}" data-month="${monthKey}">
-          <span class="month-name">Tháng ${m}</span>
-          <span class="month-price">${formatShortVnd(unfiltered.price)}</span>
-          <span class="month-note">${note}</span>
-        </button>
-      `);
-      continue;
-    }
-
-    let tierClass = 'tier-mid';
-    if (!isOneWay && state.maxPriceVnd > 0) {
-      tierClass = 'tier-low';
-    } else if (matched.price <= minPrice * 1.12) {
-      tierClass = 'tier-low';
-    } else if (maxPrice > minPrice && matched.price >= maxPrice * 0.9) {
-      tierClass = 'tier-high';
-    }
-
-    html.push(`
-      <button type="button" class="month-tile ${tierClass} ${isActive ? 'active' : ''}" data-month="${monthKey}">
-        <span class="month-name">Tháng ${m}</span>
-        <span class="month-price">${formatShortVnd(matched.price)}</span>
-        <span class="month-note">${matched.count} ${isOneWay ? 'vé' : 'deal'}</span>
-      </button>
-    `);
-  }
-
-  els.monthGrid.innerHTML = html.join('');
 }
 
-function renderDeals(deals) {
-  const monthLabel = state.selectedMonth
-    ? `Tháng ${Number(state.selectedMonth.slice(5))}/2027`
-    : 'Cả năm 2027';
-  const modeTitle =
-    state.ticketMode === 'mixed_oneway'
-      ? 'Ghép 2 vé 1 chiều'
-      : state.ticketMode === 'roundtrip'
-        ? 'Khứ hồi cùng hãng'
-        : state.weekendSchedule === 'all'
-          ? 'Tất cả vé'
-          : 'Top deal cuối tuần';
-  const priceTag = state.maxPriceVnd > 0 ? ` · ≤ ${formatShortVnd(state.maxPriceVnd)}` : '';
-
-  els.dealsHeading.textContent = `${modeTitle} · ${monthLabel}${priceTag}`;
-  els.dealsCountBadge.textContent = `${deals.length} deal`;
-
-  if (deals.length === 0) {
-    els.dealsList.innerHTML = `
-      <div class="empty-state">
-        <p>Không tìm thấy cặp vé nào khớp bộ lọc hiện tại.</p>
-        <button id="resetFiltersBtn" type="button" class="btn btn-sm btn-primary">
-          Hiện tất cả vé${state.selectedMonth ? ` Tháng ${Number(state.selectedMonth.slice(5))}` : ''}
-        </button>
-      </div>
-    `;
-    document.getElementById('resetFiltersBtn')?.addEventListener('click', resetFilters);
+function renderDealsList(combos) {
+  if (!state.bundle) {
+    els.dealsSection.classList.add('hidden');
     return;
   }
+  els.dealsSection.classList.remove('hidden');
 
-  const limited = deals.slice(0, 60);
-  els.dealsList.innerHTML = limited
-    .map((deal) => {
-      const price = getEffectivePrice(deal);
-      const isUnderMax = state.maxPriceVnd > 0 && price <= state.maxPriceVnd;
-      const isMixed = deal.dealType === 'mixed_oneway' && deal.outboundLeg && deal.returnLeg;
-      const outAirport = deal.destinationAirport;
-      const retAirport = deal.returnAirport || deal.destinationAirport;
-      const outAirlineName = isMixed ? deal.outboundLeg.airlineName : deal.airlineName;
-      const retAirlineName = isMixed ? deal.returnLeg.airlineName : deal.airlineName;
-      const schedule = getDealWeekendSchedule(deal);
+  if (state.ticketMode === 'oneway') {
+    const legs = getFilteredOneWayLegs();
+    els.dealsHeading.textContent =
+      state.oneWayDirection === 'outbound'
+        ? 'Chuyến 1 chiều đi Thứ 6 (SGN → BKK/DMK)'
+        : 'Chuyến 1 chiều về Chủ Nhật (BKK/DMK → SGN)';
+    els.dealsCountBadge.textContent = `${legs.length} chuyến`;
 
-      const scheduleBadge = schedule
-        ? schedule.priority
-          ? `<span class="badge badge-priority">★ ${escapeHtml(schedule.label)}</span>`
-          : `<span class="badge">${escapeHtml(schedule.label)}</span>`
-        : `<span class="badge">${escapeHtml(deal.tripLabel)}</span>`;
-
-      const airportBadge = deal.isMixedAirport
-        ? `<span class="badge badge-mix">${escapeHtml(outAirport)}/${escapeHtml(retAirport)}</span>`
-        : `<span class="badge ${outAirport === 'DMK' ? 'badge-dmk' : 'badge-bkk'}">${escapeHtml(outAirport)}</span>`;
-
-      const actionsHtml = buildBookingActionsHtml(deal, { variant: 'card' });
-
-      return `
-        <article class="deal-card ${isUnderMax ? 'under-target' : ''}">
-          <div class="deal-head">
-            <span class="deal-price">${formatVnd(price)}</span>
-            <div class="deal-badges">
-              ${scheduleBadge}
-              ${airportBadge}
-              ${isMixed ? '<span class="badge badge-mix">Ghép 1 chiều</span>' : ''}
-              ${deal.isIdealTime ? '<span class="badge badge-ideal">Giờ đẹp</span>' : ''}
-              ${deal.isDirect ? '<span class="badge">Bay thẳng</span>' : `<span class="badge">${deal.transfers + deal.returnTransfers} dừng</span>`}
-            </div>
-          </div>
-
-          <div class="deal-legs ${isMixed ? 'has-leg-price' : ''}">
-            ${renderFlightLegRow({
-              tag: 'Đi',
-              tagType: 'out',
-              date: deal.departDate,
-              airlineName: outAirlineName,
-              time: deal.departTime,
-              routeText: `SGN→${outAirport}`,
-              isGoodTime: deal.isPreferredOutbound,
-              legPriceVnd: isMixed ? deal.outboundLeg.priceVnd : null,
-            })}
-            ${renderFlightLegRow({
-              tag: 'Về',
-              tagType: 'ret',
-              date: deal.returnDate,
-              airlineName: retAirlineName,
-              time: deal.returnTime,
-              routeText: `${retAirport}→SGN`,
-              isGoodTime: deal.isPreferredReturn,
-              legPriceVnd: isMixed ? deal.returnLeg.priceVnd : null,
-            })}
-          </div>
-
-          <div class="deal-actions">${actionsHtml}</div>
-        </article>
+    if (legs.length === 0) {
+      els.dealsList.innerHTML = `
+        <div class="empty-state">
+          <p>Không có chuyến bay 1 chiều nào khớp bộ lọc hiện tại.</p>
+          <button type="button" class="btn btn-ghost" id="resetFiltersBtn">Mở lại bộ lọc</button>
+        </div>
       `;
-    })
-    .join('');
-}
+      return;
+    }
 
-function renderOneWayList(legs) {
-  const dirLabel =
-    state.oneWayDirection === 'outbound'
-      ? 'Vé 1 chiều đi (SGN → BKK/DMK)'
-      : 'Vé 1 chiều về (BKK/DMK → SGN)';
-  const monthLabel = state.selectedMonth
-    ? `Tháng ${Number(state.selectedMonth.slice(5))}/2027`
-    : 'Năm 2027';
+    const selectedKey =
+      state.oneWayDirection === 'outbound' ? state.selectedOutboundKey : state.selectedReturnKey;
 
-  els.dealsHeading.textContent = `${dirLabel} · ${monthLabel}`;
+    els.dealsList.innerHTML = legs
+      .slice(0, 60)
+      .map((leg) => {
+        const isSelected = leg.flightKey === selectedKey;
+        const apClass = leg.bangkokAirport === 'DMK' ? 'badge-dmk' : 'badge-bkk';
+        const url = getAirlineOfficialUrl(leg.airlineCode, leg.airlineName, leg.bookingUrl);
+        return `
+          <article class="deal-card ${isSelected ? 'selected-leg' : ''}">
+            <div class="deal-head">
+              <div class="deal-price">${formatVnd(leg.priceVnd)}</div>
+              <div class="deal-badges">
+                <span class="badge ${apClass}">${escapeHtml(leg.bangkokAirport)}</span>
+                ${leg.isIdealTime ? '<span class="badge badge-ideal">Giờ đẹp</span>' : ''}
+              </div>
+            </div>
+            <div class="deal-legs">
+              ${renderLegRowHtml(
+                leg,
+                leg.direction === 'outbound' ? 'Đi' : 'Về',
+                leg.direction === 'outbound' ? 'leg-tag-out' : 'leg-tag-ret'
+              )}
+            </div>
+            <div class="partner-btn-row">
+              ${renderPartnerButtonHtml(leg, 'Đại lý')}
+            </div>
+            <div class="deal-actions">
+              <button
+                type="button"
+                class="btn ${isSelected ? 'btn-primary' : 'btn-ghost'}"
+                data-pick-leg="${escapeHtml(leg.flightKey)}"
+                data-pick-dir="${escapeHtml(leg.direction)}"
+              >
+                ${isSelected ? '✓ Đang chọn ghép' : '+ Chọn để ghép'}
+              </button>
+              <a class="btn btn-ghost" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">
+                <span class="btn-text">Hãng · ${escapeHtml(leg.airlineName)}</span>
+                <span class="btn-arrow">↗</span>
+              </a>
+            </div>
+          </article>
+        `;
+      })
+      .join('');
+    return;
+  }
 
-  if (state.oneWayLoading && !state.oneWayLoaded) {
-    els.dealsCountBadge.textContent = 'Đang tải...';
+  // Combo T6 → CN mode
+  els.dealsHeading.textContent =
+    state.weekendId === 'ALL'
+      ? `Top combo T6 → CN · ${formatMonthVi(state.selectedMonth)}`
+      : `Combo cuối tuần ${state.weekendId.split('_').map(formatShortDM).join(' → ')}`;
+  els.dealsCountBadge.textContent = `${combos.length} deal`;
+
+  if (combos.length === 0) {
     els.dealsList.innerHTML = `
       <div class="empty-state">
-        <p>Đang tải danh sách vé 1 chiều năm 2027...</p>
+        <p>Không tìm thấy combo nào khớp bộ lọc hiện tại.</p>
+        <button type="button" class="btn btn-ghost" id="resetFiltersBtn">Đặt lại bộ lọc</button>
       </div>
     `;
     return;
   }
 
-  els.dealsCountBadge.textContent = `${legs.length} vé`;
+  els.dealsList.innerHTML = combos
+    .slice(0, 50)
+    .map((deal) => {
+      const out = deal.outboundLeg;
+      const ret = deal.returnLeg;
+      const underTarget = deal.priceVnd <= 2500000;
+      const airportLabel = deal.sameAirport
+        ? deal.destinationAirport
+        : `${deal.destinationAirport}/${deal.returnAirport}`;
+      const apClass =
+        airportLabel === 'DMK' ? 'badge-dmk' : airportLabel === 'BKK' ? 'badge-bkk' : 'badge-mix';
 
-  if (legs.length === 0) {
-    els.dealsList.innerHTML = `
-      <div class="empty-state">
-        <p>Không tìm thấy vé 1 chiều nào khớp bộ lọc hiện tại.</p>
-        <button id="resetFiltersBtn" type="button" class="btn btn-sm btn-primary">
-          Đặt lại bộ lọc
-        </button>
-      </div>
-    `;
-    document.getElementById('resetFiltersBtn')?.addEventListener('click', resetFilters);
-    return;
-  }
+      const outUrl = getAirlineOfficialUrl(out.airlineCode, out.airlineName, out.bookingUrl);
+      const retUrl = getAirlineOfficialUrl(ret.airlineCode, ret.airlineName, ret.bookingUrl);
 
-  const selectedId =
-    state.oneWayDirection === 'outbound' ? state.selectedOutboundId : state.selectedReturnId;
-  const selectedOut = getOneWayLegById('outbound', state.selectedOutboundId);
-
-  els.dealsList.innerHTML = legs
-    .slice(0, 60)
-    .map((leg) => {
-      const isSelected = leg.id === selectedId;
-      const airportClass = leg.bangkokAirport === 'DMK' ? 'badge-dmk' : 'badge-bkk';
-      const scheduleHint =
-        state.oneWayDirection === 'return' && selectedOut
-          ? (() => {
-              const n = calcNights(selectedOut.date, leg.date);
-              if (n <= 0) return '';
-              const sch = matchWeekendSchedule(selectedOut.date, leg.date, n);
-              const label = sch ? sch.label : `${n + 1}N${n}Đ`;
-              return `<span class="badge badge-mix">Ghép ${escapeHtml(label)} · ${formatVnd(selectedOut.priceVnd + leg.priceVnd)}</span>`;
-            })()
-          : '';
-
-      const airlineUrl = getAirlineBookingUrl(leg.airlineCode, leg.airlineName, leg.links?.airline);
-      const isOutbound = leg.direction === 'outbound';
+      const bookBtns = deal.sameAirline
+        ? `<a class="btn btn-primary" href="${escapeHtml(outUrl)}" target="_blank" rel="noopener noreferrer">
+             <span class="btn-text">Đặt tại ${escapeHtml(out.airlineName)}</span>
+             <span class="btn-arrow">↗</span>
+           </a>`
+        : `<a class="btn btn-primary" href="${escapeHtml(outUrl)}" target="_blank" rel="noopener noreferrer">
+             <span class="btn-text">Đi · ${escapeHtml(out.airlineName)}</span>
+             <span class="btn-arrow">↗</span>
+           </a>
+           <a class="btn btn-ghost" href="${escapeHtml(retUrl)}" target="_blank" rel="noopener noreferrer">
+             <span class="btn-text">Về · ${escapeHtml(ret.airlineName)}</span>
+             <span class="btn-arrow">↗</span>
+           </a>`;
 
       return `
-        <article class="deal-card ${isSelected ? 'selected-leg' : ''}">
+        <article class="deal-card ${underTarget ? 'under-target' : ''}">
           <div class="deal-head">
-            <span class="deal-price">${formatVnd(leg.priceVnd)}</span>
+            <div class="deal-price">${formatVnd(deal.priceVnd)}</div>
             <div class="deal-badges">
-              <span class="badge ${airportClass}">${escapeHtml(leg.bangkokAirport)}</span>
-              ${leg.isPreferredTime ? '<span class="badge badge-ideal">Giờ đẹp</span>' : ''}
-              ${leg.isDirect ? '<span class="badge">Bay thẳng</span>' : `<span class="badge">${leg.transfers} dừng</span>`}
-              ${scheduleHint}
+              <span class="badge">${escapeHtml(deal.weekendLabel)}</span>
+              <span class="badge ${apClass}">${escapeHtml(airportLabel)}</span>
+              ${
+                deal.sameAirline
+                  ? '<span class="badge">Cùng hãng</span>'
+                  : '<span class="badge badge-mix">Ghép 2 hãng</span>'
+              }
+              ${deal.isIdealTime ? '<span class="badge badge-ideal">Giờ đẹp</span>' : ''}
             </div>
           </div>
 
           <div class="deal-legs">
-            ${renderFlightLegRow({
-              tag: isOutbound ? 'Đi' : 'Về',
-              tagType: isOutbound ? 'out' : 'ret',
-              date: leg.date,
-              airlineName: leg.airlineName,
-              time: leg.time,
-              routeText: `${leg.origin}→${leg.destination}`,
-              isGoodTime: leg.isPreferredTime,
-            })}
+            ${renderLegRowHtml(out, 'Đi', 'leg-tag-out')}
+            ${renderLegRowHtml(ret, 'Về', 'leg-tag-ret')}
+          </div>
+
+          <div class="partner-btn-row">
+            ${renderPartnerButtonHtml(out, 'Đại lý chiều đi')}
+            ${renderPartnerButtonHtml(ret, 'Đại lý chiều về')}
           </div>
 
           <div class="deal-actions">
-            <button
-              type="button"
-              class="btn ${isSelected ? 'btn-ghost' : 'btn-primary'}"
-              data-pick-leg="${escapeHtml(leg.id)}"
-              data-pick-dir="${escapeHtml(leg.direction)}"
-            >
-              <span class="btn-text">${
-                isSelected
-                  ? '✓ Đang chọn (Bỏ chọn)'
-                  : isOutbound
-                    ? '+ Chọn làm chiều đi'
-                    : '+ Chọn làm chiều về'
-              }</span>
-            </button>
-            <a class="btn btn-ghost" href="${escapeHtml(airlineUrl)}" target="_blank" rel="noopener noreferrer">
-              <span class="btn-text">Đặt tại ${escapeHtml(leg.airlineName)}</span>
-              <span class="btn-arrow" aria-hidden="true">↗</span>
-            </a>
+            ${bookBtns}
           </div>
         </article>
       `;
@@ -1045,998 +1312,621 @@ function renderHistory() {
   }
 
   els.historySection.classList.remove('hidden');
-  const values = points.map((p) => p.minIdealPriceVnd);
+  els.historyHeading.textContent = `Xu hướng giá đáy · ${formatMonthVi(state.selectedMonth)}`;
+
+  const normalized = points.map((p) => {
+    const raw = Number(p.minPriceVnd ?? p.minIdealPriceVnd ?? 0);
+    const roundedVnd = Math.round(raw / 100000) * 100000;
+    return {
+      date: p.date,
+      rawVnd: raw,
+      roundedVnd,
+      label: formatRoundedMillion(raw),
+    };
+  });
+
+  const values = normalized.map((p) => p.roundedVnd);
   const minVal = Math.min(...values);
   const maxVal = Math.max(...values);
-  const span = Math.max(1, maxVal - minVal);
+  const span = Math.max(100000, maxVal - minVal);
 
   const w = 600;
-  const h = 110;
-  const padX = 14;
-  const padY = 14;
+  const h = 152;
+  const padX = 34;
+  const padTop = 30;
+  const padBottom = 28;
+  const plotH = h - padTop - padBottom;
 
-  const coords = points.map((p, i) => {
-    const x = padX + (i / (points.length - 1)) * (w - padX * 2);
-    const y = h - padY - ((p.minIdealPriceVnd - minVal) / span) * (h - padY * 2);
+  const coords = normalized.map((p, i) => {
+    const x =
+      normalized.length === 1
+        ? w / 2
+        : padX + (i / (normalized.length - 1)) * (w - padX * 2);
+    const y = padTop + plotH - ((p.roundedVnd - minVal) / span) * plotH;
     return { x: Number(x.toFixed(1)), y: Number(y.toFixed(1)), point: p };
   });
 
+  const step = Math.max(1, Math.ceil(coords.length / 7));
   const polyline = coords.map((c) => `${c.x},${c.y}`).join(' ');
-  const dots = coords
-    .map(
-      (c) =>
-        `<circle cx="${c.x}" cy="${c.y}" r="4" fill="#0284c7"><title>${c.point.date}: ${formatVnd(
-          c.point.minIdealPriceVnd
-        )}</title></circle>`
-    )
+
+  const gridLines = [0, 0.5, 1]
+    .map((ratio) => {
+      const y = (padTop + plotH * ratio).toFixed(1);
+      return `<line class="chart-grid-line" x1="${padX}" y1="${y}" x2="${w - padX}" y2="${y}" />`;
+    })
     .join('');
 
+  const dotsAndLabels = coords
+    .map((c, idx) => {
+      const showLabel =
+        idx === 0 ||
+        idx === coords.length - 1 ||
+        idx % step === 0 ||
+        c.point.roundedVnd === minVal;
+      const isLowest = c.point.roundedVnd === minVal;
+      const fill = isLowest ? '#059669' : '#0284c7';
+      const labelY = Math.max(16, c.y - 10);
+      return `
+        <g>
+          <circle cx="${c.x}" cy="${c.y}" r="${isLowest ? 5 : 4}" fill="${fill}">
+            <title>${escapeHtml(c.point.date)}: ${c.point.label} (${formatVnd(c.point.rawVnd)})</title>
+          </circle>
+          ${
+            showLabel
+              ? `<text x="${c.x}" y="${labelY}" text-anchor="middle" class="chart-value-label">${escapeHtml(
+                  c.point.label
+                )}</text>`
+              : ''
+          }
+          ${
+            idx === 0 || idx === coords.length - 1
+              ? `<text x="${c.x}" y="${h - 8}" text-anchor="middle" class="chart-date-label">${escapeHtml(
+                  formatShortDM(c.point.date)
+                )}</text>`
+              : ''
+          }
+        </g>
+      `;
+    })
+    .join('');
+
+  const first = normalized[0];
+  const last = normalized[normalized.length - 1];
+
   els.historyChart.innerHTML = `
-    <svg viewBox="0 0 ${w} ${h}" role="img" aria-label="Biểu đồ biến động giá đáy">
+    <svg viewBox="0 0 ${w} ${h}" role="img" aria-label="Biểu đồ xu hướng giá đáy làm tròn">
+      ${gridLines}
       <polyline fill="none" stroke="#0284c7" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" points="${polyline}" />
-      ${dots}
+      ${dotsAndLabels}
     </svg>
     <div class="history-labels">
-      <span>${escapeHtml(points[0].date)} (${formatVnd(points[0].minIdealPriceVnd)})</span>
-      <span>Đáy: <strong>${formatVnd(minVal)}</strong></span>
-      <span>${escapeHtml(points[points.length - 1].date)} (${formatVnd(points[points.length - 1].minIdealPriceVnd)})</span>
+      <span>Đầu kỳ (${escapeHtml(formatShortDM(first.date))}): ${escapeHtml(first.label)}</span>
+      <span>Đáy tháng: <strong>${escapeHtml(formatRoundedMillion(minVal))}</strong></span>
+      <span>Gần nhất (${escapeHtml(formatShortDM(last.date))}): ${escapeHtml(last.label)}</span>
     </div>
   `;
 }
 
-function populateAirlines() {
-  const map = new Map();
-  for (const d of state.snapshot?.deals || []) {
-    if (d.dealType === 'mixed_oneway') {
-      if (d.outboundLeg?.airlineCode) map.set(d.outboundLeg.airlineCode, d.outboundLeg.airlineName);
-      if (d.returnLeg?.airlineCode) map.set(d.returnLeg.airlineCode, d.returnLeg.airlineName);
-    } else if (d.airlineCode) {
-      map.set(d.airlineCode, d.airlineName);
-    }
-  }
-  for (const leg of [...(state.snapshot?.oneWay?.outbound || []), ...(state.snapshot?.oneWay?.return || [])]) {
-    if (leg.airlineCode) map.set(leg.airlineCode, leg.airlineName);
+function syncFilterControlVisibility() {
+  const hasData = Boolean(state.bundle);
+  els.emptyMonthPanel.classList.toggle('hidden', hasData);
+  els.filterPanel.classList.toggle('hidden', !hasData);
+
+  if (!hasData) {
+    els.emptyMonthTitle.textContent = `Chưa có dữ liệu ${formatMonthVi(state.selectedMonth)}`;
+    els.fetchEmptyMonthBtn.textContent = `↻ Tải dữ liệu ${formatMonthVi(state.selectedMonth)}`;
   }
 
-  const sorted = Array.from(map.entries()).sort((a, b) => a[1].localeCompare(b[1]));
-  els.airlineSelect.innerHTML =
-    '<option value="ALL">Tất cả hãng</option>' +
-    sorted
-      .map(([code, name]) => `<option value="${escapeHtml(code)}">${escapeHtml(name)} (${escapeHtml(code)})</option>`)
-      .join('');
-  els.airlineSelect.value = state.airline;
-}
+  const isOneWay = state.ticketMode === 'oneway';
+  els.oneWayDirectionGroup.classList.toggle('hidden', !isOneWay);
+  els.comboKindGroup.classList.toggle('hidden', isOneWay);
+  els.maxPriceGroup.classList.toggle('hidden', isOneWay);
 
-function formatZaloFallbackText(item) {
-  const lines = [
-    `✈️ Saleflight 2027 — Vé rẻ cuối tuần`,
-    `🔥 ${item.title || item.reason || 'Thông báo săn vé'}`,
-  ];
-
-  const deals = Array.isArray(item.deals) ? item.deals : [];
-  for (let idx = 0; idx < deals.length; idx++) {
-    const deal = deals[idx];
-    const outAirport = deal.destinationAirport || '';
-    const retAirport = deal.returnAirport || outAirport;
-    const depTime = deal.departTime ? ` · ${deal.departTime}` : '';
-    const retTime = deal.returnTime ? ` · ${deal.returnTime}` : '';
-
-    lines.push('');
-    lines.push(`#${idx + 1} · ${formatVnd(deal.priceVnd)} · ${deal.airlineName || 'Hãng bay'}`);
-    lines.push(`• Đi: ${formatDateVi(deal.departDate)}${depTime} (SGN → ${outAirport})`);
-    lines.push(`• Về: ${formatDateVi(deal.returnDate)}${retTime} (${retAirport} → SGN)`);
-  }
-
-  return lines.join('\n').trim();
-}
-
-function getZaloSentNotifications() {
-  const serverItems = Array.isArray(state.notificationsFeed?.items)
-    ? state.notificationsFeed.items
-    : [];
-
-  return serverItems
-    .filter((item) => item && (item.zaloStatus === 'sent' || item.webPushStatus === 'sent'))
-    .map((item) => ({
-      id: item.id,
-      type: item.type || 'first_milestone',
-      createdAt: item.createdAt,
-      messageText: item.messageText || formatZaloFallbackText(item),
-      unread: !state.readNotificationIds.has(item.id),
-    }))
-    .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
-}
-
-function renderNotificationBadges(items) {
-  const unreadCount = items.filter((item) => item.unread).length;
-  const label = unreadCount > 99 ? '99+' : String(unreadCount);
-
-  els.notifyUnreadBadge.textContent = label;
-  els.notifyUnreadBadge.classList.toggle('hidden', unreadCount === 0);
-}
-
-function syncNotifyModalVisibility() {
-  const open = state.isNotifyModalOpen;
-  els.notificationModal.classList.toggle('hidden', !open);
-  els.notifyNavBtn.classList.toggle('active', open);
-  els.notifyNavBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
-  document.body.style.overflow = open ? 'hidden' : '';
-}
-
-function openNotificationModal() {
-  state.isNotifyModalOpen = true;
-  syncNotifyModalVisibility();
-  renderNotificationsCenter(getZaloSentNotifications());
-}
-
-function closeNotificationModal() {
-  state.isNotifyModalOpen = false;
-  syncNotifyModalVisibility();
-}
-
-function renderNotificationsCenter(items) {
-  const unreadTotal = items.filter((i) => i.unread).length;
-  els.markAllReadBtn.disabled = unreadTotal === 0;
-  els.notifyCountBadge.textContent = `${items.length} tin`;
-
-  if (items.length === 0) {
-    els.notificationFeedList.innerHTML = `
-      <div class="empty-state">
-        <p>Chưa có tin nhắn nào được gửi từ Zalo Bot.</p>
-      </div>
-    `;
-    return;
-  }
-
-  els.notificationFeedList.innerHTML = items
-    .map(
-      (item) => {
-        const typeBadge =
-          item.type === 'cron_update'
-            ? '<span class="badge">🔄 Cập nhật giá</span>'
-            : '<span class="badge badge-priority">🔥 Deal HOT</span>';
-        return `
-        <article class="notif-card ${item.unread ? 'is-unread' : ''}" data-notif-card="${escapeHtml(item.id)}">
-          <div class="notif-head">
-            <div class="notif-badges">
-              ${item.unread ? '<span class="notif-unread-dot" title="Chưa đọc"></span>' : ''}
-              <span class="badge badge-zalo">🤖 Zalo Bot</span>
-              ${typeBadge}
-            </div>
-            <span class="notif-time">${escapeHtml(formatDateTimeVi(item.createdAt))}</span>
-          </div>
-
-          <pre class="notif-message-text">${escapeHtml(item.messageText)}</pre>
-
-          <div class="notif-footer">
-            <span class="notif-time">${item.unread ? 'Tin mới' : 'Đã xem'}</span>
-            ${
-              item.unread
-                ? `<button type="button" class="btn-link" data-notif-read="${escapeHtml(item.id)}">✓ Đánh dấu đã đọc</button>`
-                : ''
-            }
-          </div>
-        </article>
-      `;
-      }
-    )
-    .join('');
+  els.idealTimeLabel.textContent = isOneWay
+    ? state.oneWayDirection === 'outbound'
+      ? 'Giờ đẹp chiều đi (05–14h)'
+      : 'Giờ đẹp chiều về (15–24h)'
+    : 'Giờ đẹp (Đi 05–14h · Về 15–24h)';
 }
 
 function renderAll() {
-  renderMeta();
-  renderModeVisibility();
-  renderMonthGrid();
+  renderQuotaBadge();
+  renderMonthSelector();
+  renderMetaBar();
+  syncFilterControlVisibility();
+  renderCalendar();
 
-  if (state.ticketMode === 'oneway') {
-    renderOneWayBuilder();
-    const filteredLegs = getFilteredOneWayLegs();
-    renderOneWayList(filteredLegs);
-  } else {
-    const filtered = getFilteredDeals();
-    renderHero(filtered);
-    renderDeals(filtered);
+  if (!state.bundle) {
+    els.heroSection.classList.add('hidden');
+    els.oneWayBuilder.classList.add('hidden');
+    els.dealsSection.classList.add('hidden');
+    els.historySection.classList.add('hidden');
+    return;
   }
 
+  renderWeekendFilterPills();
+  populateAirlineSelect();
+
+  const combos = getFilteredCombos();
+  renderHero(combos);
+  renderOneWayBuilder();
+  renderDealsList(combos);
   renderHistory();
+}
 
-  const zaloNotifications = getZaloSentNotifications();
-  renderNotificationBadges(zaloNotifications);
-  syncNotifyModalVisibility();
-  if (state.isNotifyModalOpen) {
-    renderNotificationsCenter(zaloNotifications);
+// ============================================================
+// Modals: Confirm Quota & Partner Comparison (Third-party ONLY)
+// ============================================================
+
+function openModal(modalEl) {
+  if (!modalEl) return;
+  modalEl.classList.remove('hidden');
+  document.body.style.overflow = 'hidden';
+}
+
+function closeModal(modalEl) {
+  if (!modalEl) return;
+  modalEl.classList.add('hidden');
+  const anyOpen =
+    !els.confirmQuotaModal.classList.contains('hidden') ||
+    !els.partnerModal.classList.contains('hidden');
+  if (!anyOpen) {
+    document.body.style.overflow = '';
   }
 }
 
-function clearFiltersToAll() {
-  state.weekendSchedule = 'all';
-  state.maxPriceVnd = 0;
-  state.airport = 'ALL';
-  state.idealTimeOnly = false;
-  state.directOnly = false;
-  state.matchSelectedOutbound = false;
-  state.airline = 'ALL';
-}
+function openConfirmQuotaModal({
+  title,
+  subtitle,
+  estimatedQuota,
+  warningText = '',
+  extraCheckboxLabel = '',
+  extraCheckboxChecked = false,
+  extraQuotaDelta = 0,
+  proceedLabel = 'Xác nhận chạy',
+  onConfirm,
+}) {
+  els.confirmModalTitle.textContent = title;
+  els.confirmModalSub.textContent = subtitle || '';
 
-function resetFilters() {
-  clearFiltersToAll();
-  state.sort = 'price';
+  const left = state.quota?.totalSearchesLeft;
+  const total = state.quota?.searchesPerMonth || MONTHLY_QUOTA_DEFAULT;
 
-  syncFilterControls();
-  renderAll();
-}
-
-function syncFilterControls() {
-  els.ticketModeFilters.querySelectorAll('.pill').forEach((btn) => {
-    btn.classList.toggle('active', btn.dataset.mode === state.ticketMode);
-  });
-  els.oneWayDirectionFilters.querySelectorAll('.pill').forEach((btn) => {
-    btn.classList.toggle('active', btn.dataset.direction === state.oneWayDirection);
-  });
-  els.weekendScheduleFilters.querySelectorAll('.pill').forEach((btn) => {
-    btn.classList.toggle('active', btn.dataset.schedule === state.weekendSchedule);
-  });
-  els.maxPriceFilters.querySelectorAll('.pill').forEach((btn) => {
-    btn.classList.toggle('active', Number(btn.dataset.maxPrice) === state.maxPriceVnd);
-  });
-  els.airportFilters.querySelectorAll('.pill').forEach((btn) => {
-    btn.classList.toggle('active', btn.dataset.airport === state.airport);
-  });
-  els.idealTimeToggle.checked = state.idealTimeOnly;
-  els.directOnlyToggle.checked = state.directOnly;
-  els.matchSelectedOutboundToggle.checked = state.matchSelectedOutbound;
-  els.airlineSelect.value = state.airline;
-  els.sortSelect.value = state.sort;
-}
-
-function isIosBrowserWithoutStandalone() {
-  const isIos = /iPhone|iPad|iPod/i.test(navigator.userAgent || '');
-  const isStandalone =
-    window.matchMedia?.('(display-mode: standalone)')?.matches || window.navigator?.standalone === true;
-  return isIos && !isStandalone;
-}
-
-function urlBase64ToUint8Array(base64String) {
-  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
-  const base64 = (base64String + padding).replaceAll('-', '+').replaceAll('_', '/');
-  const rawData = window.atob(base64);
-  const outputArray = new Uint8Array(rawData.length);
-  for (let i = 0; i < rawData.length; i++) {
-    outputArray[i] = rawData.charCodeAt(i);
-  }
-  return outputArray;
-}
-
-function setNotifyStatusHint(message) {
-  state.webPushStatusMessage = message || '';
-  if (!els.notifyStatusHint) return;
-  els.notifyStatusHint.textContent = state.webPushStatusMessage;
-  els.notifyStatusHint.classList.toggle('hidden', !state.webPushStatusMessage);
-}
-
-function hideToast() {
-  if (state.toastTimer) {
-    clearTimeout(state.toastTimer);
-    state.toastTimer = null;
-  }
-  if (!els.appToast) return;
-  els.appToast.classList.add('hidden');
-}
-
-function showToast(message, { variant = 'info', durationMs = 4500 } = {}) {
-  if (!els.appToast || !message) return;
-  if (state.toastTimer) {
-    clearTimeout(state.toastTimer);
-    state.toastTimer = null;
-  }
-  els.appToast.className = `app-toast toast-${variant}`;
-  els.appToast.textContent = message;
-  if (durationMs > 0) {
-    state.toastTimer = setTimeout(() => {
-      hideToast();
-    }, durationMs);
-  }
-}
-
-function formatCooldownCompact(seconds) {
-  const sec = Math.max(1, Math.ceil(seconds));
-  if (sec >= 60) {
-    return `${Math.ceil(sec / 60)}p`;
-  }
-  return `${sec}s`;
-}
-
-function getSyncCooldownRemainingSec() {
-  if (!state.syncNextAllowedAtMs) return 0;
-  const diffMs = state.syncNextAllowedAtMs - Date.now();
-  return diffMs > 0 ? Math.ceil(diffMs / 1000) : 0;
-}
-
-function stopSyncPolling() {
-  if (state.syncPollTimer) {
-    clearInterval(state.syncPollTimer);
-    state.syncPollTimer = null;
-  }
-}
-
-function stopCooldownTicker() {
-  if (state.syncCooldownTimer) {
-    clearInterval(state.syncCooldownTimer);
-    state.syncCooldownTimer = null;
-  }
-}
-
-function startCooldownTicker() {
-  stopCooldownTicker();
-  if (state.syncInProgress || getSyncCooldownRemainingSec() <= 0) return;
-
-  state.syncCooldownTimer = setInterval(() => {
-    const remaining = getSyncCooldownRemainingSec();
-    if (remaining <= 0) {
-      state.syncNextAllowedAtMs = 0;
-      stopCooldownTicker();
-    }
-    updateSyncButtonUi();
-  }, 1000);
-}
-
-function updateSyncButtonUi() {
-  if (!els.syncFlightsBtn || !els.syncBtnLabel) return;
-
-  if (!navigator.onLine) {
-    els.syncFlightsBtn.disabled = true;
-    els.syncFlightsBtn.classList.remove('is-syncing');
-    els.syncBtnLabel.textContent = 'Ngoại tuyến';
-    els.syncFlightsBtn.title = 'Không có kết nối mạng để đồng bộ vé mới nhất';
-    return;
-  }
-
-  if (state.syncInProgress) {
-    els.syncFlightsBtn.disabled = true;
-    els.syncFlightsBtn.classList.add('is-syncing');
-    els.syncBtnLabel.textContent = 'Đang đồng bộ...';
-    els.syncFlightsBtn.title = 'Đang quét giá vé mới nhất (~1 phút)...';
-    return;
-  }
-
-  els.syncFlightsBtn.classList.remove('is-syncing');
-
-  const cooldownSec = getSyncCooldownRemainingSec();
-  if (cooldownSec > 0) {
-    els.syncFlightsBtn.disabled = true;
-    els.syncBtnLabel.textContent = `Chờ ${formatCooldownCompact(cooldownSec)}`;
-    els.syncFlightsBtn.title = `Vừa đồng bộ gần đây. Có thể đồng bộ lại sau ${formatCooldownCompact(
-      cooldownSec
-    )}.`;
-    return;
-  }
-
-  els.syncFlightsBtn.disabled = false;
-  els.syncBtnLabel.textContent = 'Đồng bộ';
-  els.syncFlightsBtn.title = 'Quét và đồng bộ giá vé mới nhất ngay lập tức';
-}
-
-function applyCooldownFromPayload(payload) {
-  if (!payload || typeof payload !== 'object') return;
-  const nextMs = payload.nextAllowedAt ? Date.parse(payload.nextAllowedAt) : NaN;
-  if (Number.isFinite(nextMs) && nextMs > Date.now()) {
-    state.syncNextAllowedAtMs = nextMs;
-    startCooldownTicker();
-    return;
-  }
-  const remSec = Number(payload.cooldownRemainingSec);
-  if (Number.isFinite(remSec) && remSec > 0) {
-    state.syncNextAllowedAtMs = Date.now() + remSec * 1000;
-    startCooldownTicker();
-  }
-}
-
-async function pollManualSyncOnce() {
-  if (!state.syncInProgress) {
-    stopSyncPolling();
-    return;
-  }
-
-  const elapsedMs = Date.now() - state.syncStartedAtMs;
-  if (elapsedMs > SYNC_MAX_WAIT_MS) {
-    stopSyncPolling();
-    state.syncInProgress = false;
-    updateSyncButtonUi();
-    startCooldownTicker();
-    showToast('Đồng bộ đang chạy nền lâu hơn dự kiến. Bạn có thể tải lại sau ít phút.', {
-      variant: 'warn',
-      durationMs: 6000,
-    });
-    return;
-  }
-
-  const [apiRes, metaData] = await Promise.all([
-    fetchJsonOrNull(`${SYNC_FLIGHTS_API}?t=${Date.now()}`),
-    USE_FIREBASE_RTDB ? fetchJsonOrNull(buildRtdbNodeUrl('meta', true)) : Promise.resolve(null),
-  ]);
-
-  const latestMetaUpdatedAt = metaData?.updatedAt || apiRes?.lastUpdatedAt || null;
-  const latestMetaMs = latestMetaUpdatedAt ? Date.parse(latestMetaUpdatedAt) : NaN;
-  const hasNewerSnapshot =
-    Boolean(latestMetaUpdatedAt) &&
-    latestMetaUpdatedAt !== state.syncBaselineUpdatedAt &&
-    (!Number.isFinite(latestMetaMs) || latestMetaMs >= state.syncStartedAtMs - 15000);
-
-  if (hasNewerSnapshot) {
-    stopSyncPolling();
-    state.syncInProgress = false;
-    applyCooldownFromPayload(apiRes);
-    await loadData(true);
-    updateSyncButtonUi();
-    startCooldownTicker();
-    showToast('✅ Đã đồng bộ vé mới nhất thành công!', { variant: 'success', durationMs: 5500 });
-    return;
-  }
-
-  if (apiRes && !apiRes.inProgress) {
-    if (apiRes.status === 'failed') {
-      stopSyncPolling();
-      state.syncInProgress = false;
-      applyCooldownFromPayload(apiRes);
-      updateSyncButtonUi();
-      startCooldownTicker();
-      showToast(`Không thể đồng bộ vé: ${apiRes.lastError || 'Workflow gặp lỗi.'}`, {
-        variant: 'error',
-        durationMs: 6500,
-      });
-      return;
-    }
-
-    if (apiRes.status === 'completed' && elapsedMs > 20000) {
-      stopSyncPolling();
-      state.syncInProgress = false;
-      applyCooldownFromPayload(apiRes);
-      await loadData(true);
-      updateSyncButtonUi();
-      startCooldownTicker();
-      showToast('✅ Đã đồng bộ vé mới nhất thành công!', { variant: 'success', durationMs: 5500 });
-    }
-  }
-}
-
-function startSyncPolling({ baselineUpdatedAt, triggeredAtMs } = {}) {
-  stopSyncPolling();
-  stopCooldownTicker();
-  state.syncInProgress = true;
-  state.syncBaselineUpdatedAt = baselineUpdatedAt ?? state.snapshot?.updatedAt ?? null;
-  state.syncStartedAtMs = triggeredAtMs || Date.now();
-  updateSyncButtonUi();
-
-  state.syncPollTimer = setInterval(() => {
-    pollManualSyncOnce().catch(() => {});
-  }, SYNC_POLL_INTERVAL_MS);
-}
-
-async function initSyncState() {
-  try {
-    const res = await fetch(SYNC_FLIGHTS_API, { cache: 'no-store' });
-    if (res.ok) {
-      const data = await res.json();
-      state.syncConfigured = Boolean(data?.configured);
-      if (data?.inProgress) {
-        const triggeredMs = data.lastTriggeredAt ? Date.parse(data.lastTriggeredAt) : Date.now();
-        startSyncPolling({
-          baselineUpdatedAt: state.snapshot?.updatedAt || data.lastUpdatedAt || null,
-          triggeredAtMs: Number.isFinite(triggeredMs) ? triggeredMs : Date.now(),
-        });
-      } else {
-        applyCooldownFromPayload(data);
-      }
-    } else {
-      state.syncConfigured = false;
-    }
-  } catch {
-    state.syncConfigured = false;
-  } finally {
-    state.syncInitialized = true;
-    updateSyncButtonUi();
-  }
-}
-
-async function handleManualSyncClick() {
-  if (!navigator.onLine) {
-    showToast('Đang mất kết nối mạng, không thể đồng bộ vé mới nhất.', { variant: 'warn' });
-    return;
-  }
-  if (state.syncInProgress) return;
-
-  const baselineUpdatedAt = state.snapshot?.updatedAt || null;
-  state.syncInProgress = true;
-  updateSyncButtonUi();
-
-  try {
-    const res = await fetch(SYNC_FLIGHTS_API, { method: 'POST' });
-    const data = await res.json().catch(() => null);
-
-    if (res.status === 202 && data?.ok) {
-      applyCooldownFromPayload(data);
-      showToast('🔄 Đang đồng bộ vé mới nhất (~1 phút), bảng giá sẽ tự cập nhật khi xong...', {
-        variant: 'info',
-        durationMs: 6000,
-      });
-      startSyncPolling({
-        baselineUpdatedAt: data.previousUpdatedAt || baselineUpdatedAt,
-        triggeredAtMs: Date.now(),
-      });
-      return;
-    }
-
-    if (res.status === 409 && data?.inProgress) {
-      showToast('🔄 Hệ thống đang đồng bộ vé, đang theo dõi để tự cập nhật bảng giá...', {
-        variant: 'info',
-        durationMs: 5000,
-      });
-      startSyncPolling({
-        baselineUpdatedAt: data.lastUpdatedAt || baselineUpdatedAt,
-        triggeredAtMs: Date.now(),
-      });
-      return;
-    }
-
-    state.syncInProgress = false;
-
-    if (res.status === 429) {
-      applyCooldownFromPayload(data);
-      updateSyncButtonUi();
-      showToast(data?.message || 'Vừa đồng bộ gần đây, vui lòng đợi thêm ít phút.', {
-        variant: 'warn',
-        durationMs: 5000,
-      });
-      return;
-    }
-
-    if (res.status === 503 || res.status === 404) {
-      updateSyncButtonUi();
-      const fallbackMsg = IS_LOCAL_DEV
-        ? 'Môi trường local dev không chạy Vercel API. Hãy chạy `npm run fetch` trong terminal để quét vé.'
-        : data?.error || 'Chưa cấu hình GITHUB_TOKEN / GITHUB_REPO trên Vercel.';
-      showToast(fallbackMsg, { variant: 'warn', durationMs: 6500 });
-      return;
-    }
-
-    updateSyncButtonUi();
-    showToast(data?.error || data?.message || `Đồng bộ thất bại (HTTP ${res.status}).`, {
-      variant: 'error',
-      durationMs: 6000,
-    });
-  } catch (err) {
-    state.syncInProgress = false;
-    updateSyncButtonUi();
-    showToast(`Không thể kết nối máy chủ đồng bộ: ${err.message}`, {
-      variant: 'error',
-      durationMs: 6000,
-    });
-  }
-}
-
-async function syncPushSubscriptionToServer(subscription) {
-  const res = await fetch(PUSH_SUBSCRIBE_API, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ subscription: subscription.toJSON() }),
-  });
-  const data = await res.json().catch(() => null);
-  if (!res.ok || !data?.ok) {
-    throw new Error(data?.error || `HTTP ${res.status}`);
-  }
-  return data;
-}
-
-async function removePushSubscriptionFromServer(endpoint) {
-  await fetch(PUSH_SUBSCRIBE_API, {
-    method: 'DELETE',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ endpoint }),
-  }).catch(() => {});
-}
-
-async function initWebPushState() {
-  try {
-    const res = await fetch(PUSH_SUBSCRIBE_API, { cache: 'no-store' });
-    if (res.ok) {
-      const cfg = await res.json();
-      state.webPushServerConfigured = Boolean(cfg?.configured && cfg?.publicKey);
-      state.vapidPublicKey = cfg?.publicKey || null;
-    }
-  } catch {
-    // Local dev server không có Vercel API route /api/push-subscribe
-  }
-
-  if ('serviceWorker' in navigator && 'PushManager' in window) {
-    try {
-      const reg = state.swRegistration || (await navigator.serviceWorker.ready);
-      state.swRegistration = reg;
-      const existingSub = await reg.pushManager.getSubscription();
-      if (existingSub && Notification.permission === 'granted') {
-        state.webPushSubscribed = true;
-        state.browserNotifyEnabled = true;
-        localStorage.setItem(STORAGE_KEY_NOTIFY_ENABLED, '1');
-        if (state.webPushServerConfigured) {
-          syncPushSubscriptionToServer(existingSub).catch(() => {});
-        }
-      } else {
-        state.webPushSubscribed = false;
-      }
-    } catch {
-      state.webPushSubscribed = false;
-    }
-  }
-
-  state.webPushInitialized = true;
-  updateNotifyUi();
-  if (state.snapshot) {
-    checkAndTriggerBrowserAlert();
-  }
-}
-
-function updateNotifyUi() {
-  if (isIosBrowserWithoutStandalone()) {
-    els.enableNotifyBtn.textContent = '📲 Cần cài PWA ra Màn hình chính';
-    els.enableNotifyBtn.disabled = true;
-    els.enableNotifyBtn.classList.remove('btn-primary');
-    els.enableNotifyBtn.classList.add('btn-ghost');
-    els.testNotifyBtn?.classList.add('hidden');
-    setNotifyStatusHint(
-      'Trên iPhone/iPad: bấm biểu tượng Chia sẻ → "Thêm vào Màn hình chính", rồi mở app từ màn hình chính để bật thông báo đẩy.'
-    );
-    return;
-  }
-
-  if (!('Notification' in window)) {
-    els.enableNotifyBtn.textContent = '🔕 Trình duyệt không hỗ trợ thông báo';
-    els.enableNotifyBtn.disabled = true;
-    els.testNotifyBtn?.classList.add('hidden');
-    return;
-  }
-
-  els.enableNotifyBtn.disabled = state.webPushBusy;
-  const granted = Notification.permission === 'granted';
-  const denied = Notification.permission === 'denied';
-  const pushActive = granted && state.webPushSubscribed;
-  const localActive = granted && state.browserNotifyEnabled;
-
-  if (denied) {
-    els.enableNotifyBtn.textContent = '🔕 Đã chặn quyền thông báo';
-    els.enableNotifyBtn.classList.remove('btn-primary');
-    els.enableNotifyBtn.classList.add('btn-ghost');
-    els.testNotifyBtn?.classList.add('hidden');
-    setNotifyStatusHint('Hãy mở Cài đặt trình duyệt/điện thoại và cho phép thông báo cho Saleflight.');
-    return;
-  }
-
-  if (state.webPushBusy) {
-    els.enableNotifyBtn.textContent = '⏳ Đang cập nhật...';
-    return;
-  }
-
-  if (pushActive) {
-    els.enableNotifyBtn.textContent = '🔔 Đang bật thông báo đẩy';
-    els.enableNotifyBtn.classList.add('btn-primary');
-    els.enableNotifyBtn.classList.remove('btn-ghost');
-    setNotifyStatusHint('Điện thoại sẽ nhận thông báo ngay cả khi đóng app sau mỗi lần cron job cập nhật.');
-    if (els.testNotifyBtn) {
-      els.testNotifyBtn.classList.toggle('hidden', !TEST_NOTIFY_ENABLED);
-    }
-  } else if (localActive) {
-    els.enableNotifyBtn.textContent = state.webPushServerConfigured
-      ? '🔔 Bật thông báo đẩy (chạy nền)'
-      : '🔔 Đang bật thông báo khi mở app';
-    els.enableNotifyBtn.classList.toggle('btn-primary', !state.webPushServerConfigured);
-    els.enableNotifyBtn.classList.toggle('btn-ghost', state.webPushServerConfigured);
-    setNotifyStatusHint(
-      state.webPushServerConfigured
-        ? 'Bấm lại nút trên để đăng ký nhận thông báo đẩy kể cả khi đóng app.'
-        : 'Server chưa cấu hình VAPID Web Push nên tạm dùng thông báo khi mở app.'
-    );
-    if (els.testNotifyBtn) {
-      els.testNotifyBtn.classList.toggle('hidden', !TEST_NOTIFY_ENABLED);
-    }
-  } else {
-    els.enableNotifyBtn.textContent = '🔔 Bật thông báo đẩy';
-    els.enableNotifyBtn.classList.remove('btn-primary');
-    els.enableNotifyBtn.classList.add('btn-ghost');
-    els.testNotifyBtn?.classList.add('hidden');
-    if (!state.webPushStatusMessage) {
-      setNotifyStatusHint(
-        state.webPushServerConfigured
-          ? 'Bật để điện thoại nhận thông báo ngay khi cron job cập nhật giá mới nhất.'
-          : ''
-      );
-    }
-  }
-}
-
-async function showBrowserNotification(title, body, url = '/') {
-  if (!('Notification' in window) || Notification.permission !== 'granted') return;
-
-  const opts = {
-    body,
-    icon: '/icons/icon-192.png',
-    badge: '/icons/icon-192.png',
-    tag: 'saleflight-best-deal',
-    renotify: true,
-    data: { url },
+  const renderQuotaBox = (est) => {
+    const insufficient = Number.isFinite(left) && est > left;
+    els.confirmQuotaInfo.innerHTML = `
+      <div class="quota-stat">
+        <span class="quota-stat-label">Dự kiến tiêu tốn</span>
+        <span class="quota-stat-val">${est} quota</span>
+      </div>
+      <div class="quota-stat">
+        <span class="quota-stat-label">SerpApi còn lại</span>
+        <span class="quota-stat-val" style="color: ${
+          insufficient ? 'var(--rose)' : 'var(--emerald)'
+        };">${Number.isFinite(left) ? `${left}/${total}` : `--/${total}`}</span>
+      </div>
+    `;
+    els.confirmProceedBtn.disabled = insufficient;
+    els.confirmProceedBtn.textContent = insufficient ? 'Không đủ quota' : proceedLabel;
   };
 
-  try {
-    const reg = state.swRegistration || (await navigator.serviceWorker?.getRegistration());
-    if (reg && typeof reg.showNotification === 'function') {
-      await reg.showNotification(title, opts);
-      return;
-    }
-  } catch {
-    // Fallback sang Notification API trực tiếp
+  if (warningText) {
+    els.confirmWarnBox.textContent = warningText;
+    els.confirmWarnBox.classList.remove('hidden');
+  } else {
+    els.confirmWarnBox.classList.add('hidden');
   }
 
-  new Notification(title, opts);
-}
-
-async function checkAndTriggerBrowserAlert({ isTest = false } = {}) {
-  if (!('Notification' in window) || Notification.permission !== 'granted') return;
-  if (!isTest && !state.browserNotifyEnabled) return;
-  // Khi đã bật Web Push thật, thiết bị đã nhận thông báo từ server nên không bắn lặp lại khi mở app
-  if (!isTest && state.webPushSubscribed) return;
-
-  if (!isTest) {
-    const latestNotif = getZaloSentNotifications()[0];
-    if (latestNotif) {
-      const lastNotifId = localStorage.getItem(STORAGE_KEY_LAST_ALERTED_NOTIF_ID);
-      if (lastNotifId === latestNotif.id) return;
-
-      const title =
-        latestNotif.type === 'cron_update'
-          ? '🔄 Saleflight — Đã cập nhật giá mới nhất'
-          : '🔥 Saleflight — Có thông báo vé rẻ mới!';
-      const body = String(latestNotif.messageText || '')
-        .split('\n')
-        .slice(1, 4)
-        .join('\n')
-        .trim();
-
-      await showBrowserNotification(title, body || 'Mở app để kiểm tra giá mới nhất.', '/?openNotifications=1');
-      localStorage.setItem(STORAGE_KEY_LAST_ALERTED_NOTIF_ID, latestNotif.id);
-      return;
-    }
-  }
-
-  const weekendDeals = (state.snapshot?.deals || []).filter((d) =>
-    Boolean(getDealWeekendSchedule(d))
-  );
-  if (weekendDeals.length === 0) return;
-
-  const idealDirect = weekendDeals.filter((d) => d.isIdealTime && d.isDirect);
-  const pool = idealDirect.length > 0 ? idealDirect : weekendDeals;
-  pool.sort((a, b) => {
-    const priA = getDealWeekendSchedule(a)?.priority ? 1 : 0;
-    const priB = getDealWeekendSchedule(b)?.priority ? 1 : 0;
-    if (priA !== priB) return priB - priA;
-    return getEffectivePrice(a) - getEffectivePrice(b);
-  });
-
-  const best = pool[0];
-  if (!best) return;
-
-  const price = getEffectivePrice(best);
-  const outAirport = best.destinationAirport;
-  const retAirport = best.returnAirport || best.destinationAirport;
-  const dealKey = `${best.id}@${price}`;
-
-  let lastAlerted = null;
-  try {
-    lastAlerted = JSON.parse(localStorage.getItem(STORAGE_KEY_LAST_ALERTED) || 'null');
-  } catch {
-    lastAlerted = null;
-  }
-
-  const isRecordLow = !lastAlerted || price <= lastAlerted.price - 50000;
-  if (!isTest && !isRecordLow) return;
-
-  const title = isTest
-    ? `✈ [Thử nghiệm] Vé cuối tuần rẻ nhất: ${formatVnd(price)}`
-    : `🔥 Vé cuối tuần SGN-BKK rẻ nhất: ${formatVnd(price)}!`;
-  const body =
-    `${best.airlineName}\n` +
-    `Đi: ${formatDateVi(best.departDate)} ${best.departTime || ''} (SGN→${outAirport})\n` +
-    `Về: ${formatDateVi(best.returnDate)} ${best.returnTime || ''} (${retAirport}→SGN)`;
-
-  await showBrowserNotification(title, body, '/?openNotifications=1');
-
-  if (!isTest) {
-    localStorage.setItem(
-      STORAGE_KEY_LAST_ALERTED,
-      JSON.stringify({ key: dealKey, price, at: new Date().toISOString() })
-    );
-  }
-}
-
-async function ensureOneWayLoaded(forceNetwork = false) {
-  if (!USE_FIREBASE_RTDB || !state.snapshot) return;
-  if (state.oneWayLoading) return;
-  if (state.oneWayLoaded && !forceNetwork) return;
-
-  state.oneWayLoading = true;
-  if (state.ticketMode === 'oneway') {
-    renderAll();
-  }
-
-  try {
-    const res = await fetch(buildRtdbNodeUrl('oneWay', forceNetwork));
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const data = await res.json();
-    state.snapshot.oneWay = {
-      outbound: Array.isArray(data?.outbound) ? data.outbound : [],
-      return: Array.isArray(data?.return) ? data.return : [],
+  if (extraCheckboxLabel) {
+    els.confirmExtraLabel.textContent = extraCheckboxLabel;
+    els.confirmExtraCheckbox.checked = Boolean(extraCheckboxChecked);
+    els.confirmExtraOptionWrap.classList.remove('hidden');
+    els.confirmExtraCheckbox.onchange = () => {
+      const nextEst = estimatedQuota + (els.confirmExtraCheckbox.checked ? extraQuotaDelta : 0);
+      renderQuotaBox(nextEst);
     };
-    state.oneWayLoaded = true;
-    populateAirlines();
-  } catch (err) {
-    console.warn('Không tải được danh sách vé 1 chiều từ Firebase:', err);
-  } finally {
-    state.oneWayLoading = false;
-    if (state.ticketMode === 'oneway') {
-      renderAll();
-    }
+  } else {
+    els.confirmExtraCheckbox.checked = false;
+    els.confirmExtraCheckbox.onchange = null;
+    els.confirmExtraOptionWrap.classList.add('hidden');
   }
+
+  const initialEst =
+    estimatedQuota + (extraCheckboxLabel && extraCheckboxChecked ? extraQuotaDelta : 0);
+  renderQuotaBox(initialEst);
+
+  state.pendingConfirmAction = () => {
+    const extraChecked = Boolean(extraCheckboxLabel && els.confirmExtraCheckbox.checked);
+    closeModal(els.confirmQuotaModal);
+    onConfirm({ extraChecked });
+  };
+
+  openModal(els.confirmQuotaModal);
 }
 
-async function fetchJsonOrNull(url) {
-  try {
-    const res = await fetch(url);
-    if (!res.ok) return null;
-    return await res.json();
-  } catch {
-    return null;
-  }
+// ============================================================
+// Sync Actions (Flights & Calendar)
+// ============================================================
+
+function setSyncButtonLoading(loading, label = 'Đồng bộ') {
+  state.isSyncing = loading;
+  els.syncFlightsBtn.disabled = loading;
+  els.syncFlightsBtn.classList.toggle('is-syncing', loading);
+  els.syncBtnLabel.textContent = loading ? 'Đang đồng bộ...' : label;
+  els.refreshCalendarBtn.disabled = loading;
+  els.fetchEmptyMonthBtn.disabled = loading;
 }
 
-async function loadData(forceNetwork = false) {
+async function promptSyncMonth({ mode = 'both' } = {}) {
+  if (state.isSyncing) return;
+  if (!navigator.onLine) {
+    showToast('Bạn đang ngoại tuyến (Offline), chưa thể gọi SerpApi.', 'warn');
+    return;
+  }
+
+  const status = await refreshServerStatus(state.selectedMonth, false);
+  if (status && !status.configured) {
+    showToast('Server chưa cấu hình SERPAPI_API_KEY để đồng bộ dữ liệu thật.', 'error', 5000);
+    return;
+  }
+
+  const cs = status?.cacheStatus || state.cacheStatus;
+  const monthLabel = formatMonthVi(state.selectedMonth);
+
+  if (mode === 'calendar') {
+    const calFresh = Boolean(cs?.calendarCacheFresh);
+    const calTime = cs?.calendarFetchedAt ? formatRelativeTimeVi(cs.calendarFetchedAt) : null;
+    openConfirmQuotaModal({
+      title: `Cập nhật Lịch giá ${monthLabel}`,
+      subtitle: 'Gọi Google Flights Calendar API lấy giá khứ hồi 2 đêm theo từng ngày (cache 7 ngày).',
+      estimatedQuota: 1,
+      warningText:
+        calFresh && calTime
+          ? `Lịch giá tháng này vừa được cập nhật ${calTime} (còn hạn cache 7 ngày). Bạn có chắc muốn dùng 1 quota để tải lại?`
+          : '',
+      proceedLabel: 'Cập nhật lịch (1 quota)',
+      onConfirm: () => executeSyncMonth({ mode: 'calendar', forceCalendar: true }),
+    });
+    return;
+  }
+
+  const baseFlightEst = cs ? cs.estimatedFlightQuota : 8;
+  const allFreshIn1h = Boolean(cs && cs.totalFlightQueries > 0 && cs.estimatedFlightQuota === 0);
+  const calFresh = Boolean(cs?.calendarCacheFresh);
+
+  let warningText = '';
+  if (allFreshIn1h) {
+    warningText =
+      'Tất cả các ngày T6 → CN của tháng này vừa được lưu cache dưới 1 giờ (khớp cache 1h của SerpApi). Đồng bộ lại lúc này dùng bản backup cache với 0 quota.';
+  } else if (cs?.syncedToday && cs.lastSyncedAt) {
+    warningText = `Tháng ${monthLabel} đã được đồng bộ hôm nay lúc ${formatRelativeTimeVi(
+      cs.lastSyncedAt
+    )}. Tiếp tục sẽ gọi lại SerpApi cho các ngày đã hết cache 1 giờ.`;
+  }
+
+  const extraLabel = calFresh
+    ? 'Cập nhật lại cả Lịch giá Calendar tháng (+1 quota · hiện đang còn cache 7 ngày)'
+    : 'Tải kèm Lịch giá Calendar tháng (+1 quota · cache 7 ngày)';
+
+  openConfirmQuotaModal({
+    title: `Đồng bộ vé T6 → CN · ${monthLabel}`,
+    subtitle: `Quét ${cs?.weekendCount || 4} cuối tuần T6 → CN (chỉ bay thẳng, gộp BKK & DMK).`,
+    estimatedQuota: baseFlightEst,
+    warningText,
+    extraCheckboxLabel: extraLabel,
+    extraCheckboxChecked: !calFresh,
+    extraQuotaDelta: 1,
+    proceedLabel: allFreshIn1h && calFresh ? 'Làm mới từ cache (0 quota)' : 'Đồng bộ ngay',
+    onConfirm: ({ extraChecked }) =>
+      executeSyncMonth({
+        mode: extraChecked ? 'both' : 'flights',
+        includeCalendar: extraChecked,
+        forceFlights: false,
+        forceCalendar: extraChecked && calFresh,
+      }),
+  });
+}
+
+async function executeSyncMonth({
+  mode = 'both',
+  includeCalendar = true,
+  forceFlights = false,
+  forceCalendar = false,
+}) {
+  setSyncButtonLoading(true);
+  showToast(`Đang đồng bộ ${formatMonthVi(state.selectedMonth)} từ SerpApi...`, 'info', 15000);
+
   try {
-    if (USE_FIREBASE_RTDB) {
-      const [metaRes, dealsRes, historyData, notificationsData] = await Promise.all([
-        fetch(buildRtdbNodeUrl('meta', forceNetwork)),
-        fetch(buildRtdbNodeUrl('deals', forceNetwork)),
-        fetchJsonOrNull(buildRtdbNodeUrl('history', forceNetwork)),
-        fetchJsonOrNull(buildRtdbNodeUrl('notifications', forceNetwork)),
-      ]);
+    const res = await fetch('/api/sync-flights', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        monthKey: state.selectedMonth,
+        mode,
+        includeCalendar,
+        forceFlights,
+        forceCalendar,
+      }),
+    });
 
-      if (!metaRes.ok) throw new Error(`Firebase meta HTTP ${metaRes.status}`);
-      if (!dealsRes.ok) throw new Error(`Firebase deals HTTP ${dealsRes.status}`);
+    const data = await res.json().catch(() => ({}));
+    if (data.quota) state.quota = data.quota;
 
-      const meta = await metaRes.json();
-      const deals = await dealsRes.json();
-      if (!meta || typeof meta !== 'object') {
-        throw new Error('Firebase RTDB chưa có dữ liệu (node meta trống).');
-      }
-
-      const prevOneWay = state.oneWayLoaded && !forceNetwork ? state.snapshot?.oneWay : null;
-      state.snapshot = {
-        ...meta,
-        deals: Array.isArray(deals) ? deals : [],
-        oneWay: prevOneWay || { outbound: [], return: [] },
-      };
-      if (!prevOneWay) {
-        state.oneWayLoaded = false;
-      }
-      state.history = historyData && typeof historyData === 'object' ? historyData : null;
-      state.notificationsFeed =
-        notificationsData && typeof notificationsData === 'object' ? notificationsData : null;
-    } else {
-      const suffix = forceNetwork ? `?t=${Date.now()}` : '';
-      const [flightsRes, historyRes, notificationsRes] = await Promise.all([
-        fetch(`${DATA_URL}${suffix}`),
-        fetch(`${HISTORY_URL}${suffix}`).catch(() => null),
-        fetch(`${NOTIFICATIONS_URL}${suffix}`).catch(() => null),
-      ]);
-      if (!flightsRes.ok) throw new Error(`HTTP ${flightsRes.status}`);
-      state.snapshot = await flightsRes.json();
-      state.oneWayLoaded = true;
-      state.history = historyRes && historyRes.ok ? await historyRes.json() : null;
-      state.notificationsFeed =
-        notificationsRes && notificationsRes.ok ? await notificationsRes.json() : null;
+    if (!res.ok || !data.ok) {
+      renderQuotaBadge();
+      showToast(data.error || 'Đồng bộ dữ liệu SerpApi thất bại.', 'error', 6000);
+      return;
     }
 
-    populateAirlines();
+    if (data.bundle) state.bundle = data.bundle;
+    if (data.history) state.history = data.history;
+    if (data.index) state.index = data.index;
+
+    await refreshServerStatus(state.selectedMonth, false);
     renderAll();
-    if (state.ticketMode === 'oneway' && USE_FIREBASE_RTDB && !state.oneWayLoaded) {
-      ensureOneWayLoaded(forceNetwork);
+
+    const errNote = data.errors?.length ? ` (${data.errors.length} ngày gặp lỗi tạm)` : '';
+    showToast(
+      `✅ Đồng bộ xong ${formatMonthVi(state.selectedMonth)}! Đã dùng ${data.quotaUsed} quota (cache: ${
+        data.cacheHits
+      })${errNote}.`,
+      data.errors?.length ? 'warn' : 'success',
+      5500
+    );
+  } catch (err) {
+    showToast(`Lỗi kết nối khi đồng bộ: ${err.message}`, 'error', 5500);
+  } finally {
+    setSyncButtonLoading(false);
+  }
+}
+
+// ============================================================
+// Partner Prices Comparison (Third-party agencies ONLY, direct links + logos)
+// ============================================================
+
+function filterThirdPartyOptions(rawOptions, airlineName = '') {
+  const airlineLower = String(airlineName || '').trim().toLowerCase();
+  return (Array.isArray(rawOptions) ? rawOptions : [])
+    .filter((opt) => {
+      if (!opt || opt.isAirline) return false;
+      const seller = String(opt.bookWith || '').trim().toLowerCase();
+      if (!seller) return false;
+      if (airlineLower && (seller === airlineLower || seller.includes(airlineLower))) return false;
+      return Number(opt.priceVnd) > 0;
+    })
+    .sort((a, b) => a.priceVnd - b.priceVnd);
+}
+
+function openPartnerModalForLeg(leg, partnerData, fromCache) {
+  state.activePartnerLeg = leg;
+  const dirLabel = leg.direction === 'outbound' ? '✈ Chiều đi' : '↩ Chiều về';
+  els.partnerModalTitle.textContent = `🏪 Giá đại lý thứ 3 · ${leg.airlineName}`;
+  els.partnerModalSub.textContent = `${dirLabel} · ${formatDateVi(leg.departDate)} · ${
+    leg.originAirport
+  } → ${leg.destinationAirport} · ${leg.departureTime}–${leg.arrivalTime || '--:--'}`;
+
+  const cacheText = fromCache
+    ? `Đọc từ cache 24h · Cập nhật ${formatRelativeTimeVi(partnerData.fetchedAt)}`
+    : `Vừa tải từ SerpApi · Cập nhật ${formatRelativeTimeVi(partnerData.fetchedAt)}`;
+
+  els.partnerModalMeta.innerHTML = `
+    <span>${escapeHtml(cacheText)}</span>
+    <button type="button" class="btn btn-xs btn-ghost" id="forceRefreshPartnerBtn">
+      ↻ Tải lại
+    </button>
+  `;
+
+  const options = filterThirdPartyOptions(partnerData?.options, leg.airlineName);
+
+  if (options.length === 0) {
+    els.partnerList.innerHTML = `
+      <div class="empty-state">
+        <p style="margin:0;">Chuyến bay này hiện chưa có giá bán từ các bên đại lý thứ 3 (chỉ mở bán trực tiếp tại hãng bay).</p>
+      </div>
+    `;
+  } else {
+    const cheapest = options[0].priceVnd;
+    els.partnerList.innerHTML = options
+      .map((opt, idx) => {
+        const isBest = idx === 0;
+        const diff = opt.priceVnd - cheapest;
+        const resolved = resolvePartnerDisplay(opt);
+        const baggageNote = opt.baggagePrices?.length ? opt.baggagePrices.join(' · ') : '';
+        const subText = [resolved.domain, opt.optionTitle, baggageNote].filter(Boolean).join(' · ');
+
+        return `
+          <div class="partner-row ${isBest ? 'partner-best' : ''}">
+            <div class="partner-left">
+              ${renderPartnerLogoHtml(resolved.name, resolved.logoUrl)}
+              <div class="partner-info">
+                <div class="partner-name-row">
+                  <span class="partner-name">${escapeHtml(resolved.name)}</span>
+                  ${isBest ? '<span class="badge badge-ideal">Rẻ nhất</span>' : ''}
+                </div>
+                ${subText ? `<span class="partner-sub">${escapeHtml(subText)}</span>` : ''}
+              </div>
+            </div>
+            <div class="partner-right">
+              <div class="partner-price-col">
+                <div class="partner-price">${formatVnd(opt.priceVnd)}</div>
+                <div class="partner-diff">${diff > 0 ? `+${formatVnd(diff)}` : 'Thấp nhất'}</div>
+              </div>
+              <a
+                class="btn btn-sm ${isBest ? 'btn-primary' : 'btn-ghost'}"
+                href="${escapeHtml(resolved.url)}"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                Đặt ↗
+              </a>
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+  }
+
+  const forceBtn = document.getElementById('forceRefreshPartnerBtn');
+  if (forceBtn) {
+    forceBtn.addEventListener('click', () => {
+      closeModal(els.partnerModal);
+      handleComparePartnerClick(leg.flightKey, true);
+    });
+  }
+
+  openModal(els.partnerModal);
+}
+
+async function handleComparePartnerClick(flightKey, forceRefresh = false) {
+  if (state.isFetchingPartners) return;
+  const leg = findLegByKey(flightKey);
+  if (!leg) {
+    showToast('Không tìm thấy thông tin chuyến bay.', 'error');
+    return;
+  }
+
+  if (!forceRefresh) {
+    const cached = getFreshPartnerCache(leg.flightKey);
+    if (cached) {
+      openPartnerModalForLeg(leg, cached, true);
+      return;
     }
-    if (state.webPushInitialized) {
-      checkAndTriggerBrowserAlert();
+  }
+
+  if (!navigator.onLine) {
+    showToast('Bạn đang ngoại tuyến (Offline), chưa thể tra cứu đại lý.', 'warn');
+    return;
+  }
+
+  if (!leg.bookingToken) {
+    showToast('Chuyến bay này không có booking_token để tra cứu đại lý.', 'warn');
+    return;
+  }
+
+  const isDemoTok = leg.bookingToken.startsWith('DEMO_TOKEN_');
+  const dirText = leg.direction === 'outbound' ? 'Chiều đi' : 'Chiều về';
+
+  openConfirmQuotaModal({
+    title: 'Tra cứu giá đại lý thứ 3',
+    subtitle: `${dirText} · ${formatDateVi(leg.departDate)} · ${leg.originAirport}→${
+      leg.destinationAirport
+    } · ${leg.airlineName} (${leg.departureTime})`,
+    estimatedQuota: isDemoTok ? 0 : 1,
+    warningText:
+      'Kết quả giá các đại lý (Trip.com, Agoda, Traveloka...) sẽ được lưu cache 24 giờ trên Firebase; những lần mở lại trong 24h sẽ không tốn quota.',
+    proceedLabel: 'Tra cứu',
+    onConfirm: () => fetchPartnersFromServer(leg, forceRefresh),
+  });
+}
+
+async function fetchPartnersFromServer(leg, forceRefresh = false) {
+  state.isFetchingPartners = true;
+  showToast('Đang tải bảng giá các bên đại lý...', 'info', 10000);
+
+  try {
+    const res = await fetch('/api/flight-partners', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        flightKey: leg.flightKey,
+        bookingToken: leg.bookingToken,
+        departureId: leg.originAirport,
+        arrivalId: leg.destinationAirport,
+        outboundDate: leg.departDate,
+        airlineName: leg.airlineName,
+        priceVnd: leg.priceVnd,
+        bookingUrl: leg.bookingUrl,
+        forceRefresh,
+      }),
+    });
+
+    const payload = await res.json().catch(() => ({}));
+    if (payload.quota) state.quota = payload.quota;
+    renderQuotaBadge();
+
+    if (!res.ok || !payload.ok) {
+      showToast(payload.error || 'Không tra cứu được giá đại lý.', 'error', 5500);
+      return;
+    }
+
+    if (payload.data) {
+      state.partnerPrices[leg.flightKey] = payload.data;
+      renderAll();
+      openPartnerModalForLeg(leg, payload.data, Boolean(payload.fromCache));
+      showToast(
+        payload.fromCache
+          ? 'Đã mở từ cache 24h (0 quota).'
+          : `✅ Đã tải bảng giá đại lý (tốn ${payload.quotaUsed} quota).`,
+        'success',
+        3500
+      );
     }
   } catch (err) {
-    els.heroSection.innerHTML = `
-      <div class="hero-top"><span class="hero-kicker">Không tải được dữ liệu</span></div>
-      <p style="margin: 6px 0 0; font-size: 13px;">Kiểm tra kết nối mạng hoặc thử tải lại trang. (${escapeHtml(err.message)})</p>
-    `;
+    showToast(`Lỗi kết nối khi tra cứu đại lý: ${err.message}`, 'error', 5000);
+  } finally {
+    state.isFetchingPartners = false;
   }
+}
+
+// ============================================================
+// Switching Month & Event Binding
+// ============================================================
+
+async function selectMonth(monthKey) {
+  if (!isValidMonthKey(monthKey)) return;
+  state.selectedMonth = monthKey;
+  state.weekendId = 'ALL';
+  state.selectedOutboundKey = null;
+  state.selectedReturnKey = null;
+  state.cacheStatus = null;
+
+  try {
+    localStorage.setItem(STORAGE_KEYS.selectedMonth, monthKey);
+  } catch {
+    // ignore storage errors
+  }
+
+  await loadMonthData(monthKey, false);
+  renderAll();
+  refreshServerStatus(monthKey, false);
 }
 
 function bindEvents() {
-  els.notifyNavBtn.addEventListener('click', () => {
-    if (state.isNotifyModalOpen) {
-      closeNotificationModal();
-    } else {
-      openNotificationModal();
+  els.monthSelect.addEventListener('change', (e) => selectMonth(e.target.value));
+  els.prevMonthBtn.addEventListener('click', () => {
+    const idx = state.selectableMonths.indexOf(state.selectedMonth);
+    if (idx > 0) selectMonth(state.selectableMonths[idx - 1]);
+  });
+  els.nextMonthBtn.addEventListener('click', () => {
+    const idx = state.selectableMonths.indexOf(state.selectedMonth);
+    if (idx >= 0 && idx < state.selectableMonths.length - 1) {
+      selectMonth(state.selectableMonths[idx + 1]);
     }
   });
 
-  els.syncFlightsBtn?.addEventListener('click', () => {
-    handleManualSyncClick();
-  });
+  els.quotaBadge.addEventListener('click', () => refreshServerStatus(state.selectedMonth, true));
 
-  els.appToast?.addEventListener('click', () => {
-    hideToast();
-  });
-
-  els.closeNotifyModalBtn.addEventListener('click', () => {
-    closeNotificationModal();
-  });
-
-  els.notificationModal.addEventListener('click', (e) => {
-    if (e.target.closest('[data-close-notify-modal]')) {
-      closeNotificationModal();
-    }
-  });
-
-  window.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && state.isNotifyModalOpen) {
-      closeNotificationModal();
-    }
-  });
+  els.syncFlightsBtn.addEventListener('click', () => promptSyncMonth({ mode: 'both' }));
+  els.fetchEmptyMonthBtn.addEventListener('click', () => promptSyncMonth({ mode: 'both' }));
+  els.refreshCalendarBtn.addEventListener('click', () => promptSyncMonth({ mode: 'calendar' }));
 
   els.ticketModeFilters.addEventListener('click', (e) => {
-    const btn = e.target.closest('.pill[data-mode]');
+    const btn = e.target.closest('[data-mode]');
     if (!btn) return;
     state.ticketMode = btn.dataset.mode;
-    syncFilterControls();
+    els.ticketModeFilters
+      .querySelectorAll('[data-mode]')
+      .forEach((b) => b.classList.toggle('active', b === btn));
     renderAll();
-    if (state.ticketMode === 'oneway' && USE_FIREBASE_RTDB && !state.oneWayLoaded) {
-      ensureOneWayLoaded(false);
-    }
-  });
-
-  els.markAllReadBtn.addEventListener('click', () => {
-    const items = getZaloSentNotifications();
-    for (const item of items) {
-      state.readNotificationIds.add(item.id);
-    }
-    saveReadNotificationIds(state.readNotificationIds);
-    renderAll();
-  });
-
-  els.notificationFeedList.addEventListener('click', (e) => {
-    const readTrigger = e.target.closest('[data-notif-read]');
-    if (readTrigger) {
-      const id = readTrigger.dataset.notifRead;
-      if (id && !state.readNotificationIds.has(id)) {
-        state.readNotificationIds.add(id);
-        saveReadNotificationIds(state.readNotificationIds);
-        renderAll();
-      }
-      return;
-    }
-
-    const card = e.target.closest('[data-notif-card]');
-    if (card && !e.target.closest('a, button')) {
-      const id = card.dataset.notifCard;
-      if (id && !state.readNotificationIds.has(id)) {
-        state.readNotificationIds.add(id);
-        saveReadNotificationIds(state.readNotificationIds);
-        renderAll();
-      }
-    }
   });
 
   els.oneWayDirectionFilters.addEventListener('click', (e) => {
-    const btn = e.target.closest('.pill[data-direction]');
+    const btn = e.target.closest('[data-direction]');
     if (!btn) return;
     state.oneWayDirection = btn.dataset.direction;
-    syncFilterControls();
+    els.oneWayDirectionFilters
+      .querySelectorAll('[data-direction]')
+      .forEach((b) => b.classList.toggle('active', b === btn));
     renderAll();
   });
 
@@ -2046,172 +1936,66 @@ function bindEvents() {
   });
 
   els.clearBuilderBtn.addEventListener('click', () => {
-    state.selectedOutboundId = null;
-    state.selectedReturnId = null;
+    state.selectedOutboundKey = null;
+    state.selectedReturnKey = null;
     renderAll();
   });
 
-  els.oneWayBuilder.addEventListener('click', (e) => {
-    const clearBtn = e.target.closest('[data-clear-slot]');
-    if (clearBtn) {
-      if (clearBtn.dataset.clearSlot === 'outbound') state.selectedOutboundId = null;
-      if (clearBtn.dataset.clearSlot === 'return') state.selectedReturnId = null;
-      renderAll();
-      return;
-    }
-
-    if (e.target.closest('#jumpToMatchingReturnBtn')) {
-      state.oneWayDirection = 'return';
-      state.matchSelectedOutbound = true;
-      state.selectedMonth = null;
-      syncFilterControls();
-      renderAll();
-    }
-  });
-
-  els.dealsList.addEventListener('click', (e) => {
-    const pickBtn = e.target.closest('[data-pick-leg]');
-    if (!pickBtn) return;
-    const legId = pickBtn.dataset.pickLeg;
-    const dir = pickBtn.dataset.pickDir;
-
-    if (dir === 'outbound') {
-      state.selectedOutboundId = state.selectedOutboundId === legId ? null : legId;
-    } else {
-      state.selectedReturnId = state.selectedReturnId === legId ? null : legId;
-    }
-    renderAll();
-  });
-
-  els.enableNotifyBtn.addEventListener('click', async () => {
-    if (!('Notification' in window) || state.webPushBusy || isIosBrowserWithoutStandalone()) return;
-
-    state.webPushBusy = true;
-    setNotifyStatusHint('');
-    updateNotifyUi();
-
-    try {
-      const canUseWebPush =
-        state.webPushServerConfigured &&
-        Boolean(state.vapidPublicKey) &&
-        'serviceWorker' in navigator &&
-        'PushManager' in window;
-
-      // Trường hợp đang bật -> tắt thông báo (hủy đăng ký Web Push nếu có)
-      const isTurningOff =
-        Notification.permission === 'granted' &&
-        (state.webPushSubscribed || (!canUseWebPush && state.browserNotifyEnabled));
-
-      if (isTurningOff) {
-        if ('serviceWorker' in navigator && 'PushManager' in window) {
-          const reg = state.swRegistration || (await navigator.serviceWorker.ready);
-          const existingSub = await reg.pushManager.getSubscription();
-          if (existingSub) {
-            await removePushSubscriptionFromServer(existingSub.endpoint);
-            await existingSub.unsubscribe().catch(() => {});
-          }
-        }
-        state.webPushSubscribed = false;
-        state.browserNotifyEnabled = false;
-        localStorage.setItem(STORAGE_KEY_NOTIFY_ENABLED, '0');
-        setNotifyStatusHint('Đã tắt thông báo đẩy trên thiết bị này.');
-        return;
-      }
-
-      // Trường hợp bật -> xin quyền Notification
-      const permission =
-        Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
-      if (permission !== 'granted') {
-        return;
-      }
-
-      state.browserNotifyEnabled = true;
-      localStorage.setItem(STORAGE_KEY_NOTIFY_ENABLED, '1');
-
-      if (canUseWebPush) {
-        const reg = state.swRegistration || (await navigator.serviceWorker.ready);
-        state.swRegistration = reg;
-
-        let sub = await reg.pushManager.getSubscription();
-        if (!sub) {
-          sub = await reg.pushManager.subscribe({
-            userVisibleOnly: true,
-            applicationServerKey: urlBase64ToUint8Array(state.vapidPublicKey),
-          });
-        }
-
-        await syncPushSubscriptionToServer(sub);
-        state.webPushSubscribed = true;
-        await showBrowserNotification(
-          '✅ Đã bật thông báo đẩy Saleflight',
-          'Điện thoại sẽ tự nhận thông báo mỗi khi cron job cập nhật giá mới nhất.',
-          '/?openNotifications=1'
-        );
-      } else {
-        checkAndTriggerBrowserAlert({ isTest: false });
-      }
-    } catch (err) {
-      setNotifyStatusHint(`Không thể bật thông báo đẩy: ${err.message}`);
-    } finally {
-      state.webPushBusy = false;
-      updateNotifyUi();
-    }
-  });
-
-  els.testNotifyBtn?.addEventListener('click', () => {
-    if (!TEST_NOTIFY_ENABLED) return;
-    checkAndTriggerBrowserAlert({ isTest: true });
-  });
-
-  els.monthGrid.addEventListener('click', (e) => {
-    const btn = e.target.closest('.month-tile[data-month]');
+  els.calendarGrid.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-cal-weekend]');
     if (!btn) return;
-    const month = btn.dataset.month;
-    state.selectedMonth = state.selectedMonth === month ? null : month;
-    // Khi chọn xem 1 tháng (hoặc bỏ chọn để xem cả 12 tháng), mở bộ lọc về Tất cả để hiện toàn bộ vé
-    clearFiltersToAll();
-    syncFilterControls();
+    const wkId = btn.dataset.calWeekend;
+    state.weekendId = state.weekendId === wkId ? 'ALL' : wkId;
+    renderAll();
+    if (state.weekendId !== 'ALL') {
+      els.dealsSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  });
+
+  els.clearWeekendBtn.addEventListener('click', () => {
+    state.weekendId = 'ALL';
     renderAll();
   });
 
-  els.clearMonthBtn.addEventListener('click', () => {
-    state.selectedMonth = null;
-    clearFiltersToAll();
-    syncFilterControls();
-    renderAll();
-  });
-
-  els.weekendScheduleFilters.addEventListener('click', (e) => {
-    const btn = e.target.closest('.pill[data-schedule]');
+  els.weekendFilters.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-weekend]');
     if (!btn) return;
-    state.weekendSchedule = btn.dataset.schedule;
-    syncFilterControls();
+    state.weekendId = btn.dataset.weekend;
+    renderAll();
+  });
+
+  els.comboKindFilters.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-kind]');
+    if (!btn) return;
+    state.comboKind = btn.dataset.kind;
+    els.comboKindFilters
+      .querySelectorAll('[data-kind]')
+      .forEach((b) => b.classList.toggle('active', b === btn));
     renderAll();
   });
 
   els.maxPriceFilters.addEventListener('click', (e) => {
-    const btn = e.target.closest('.pill[data-max-price]');
+    const btn = e.target.closest('[data-max-price]');
     if (!btn) return;
     state.maxPriceVnd = Number(btn.dataset.maxPrice) || 0;
-    syncFilterControls();
+    els.maxPriceFilters
+      .querySelectorAll('[data-max-price]')
+      .forEach((b) => b.classList.toggle('active', b === btn));
     renderAll();
   });
 
   els.airportFilters.addEventListener('click', (e) => {
-    const btn = e.target.closest('.pill[data-airport]');
+    const btn = e.target.closest('[data-airport]');
     if (!btn) return;
     state.airport = btn.dataset.airport;
-    syncFilterControls();
+    els.airportFilters
+      .querySelectorAll('[data-airport]')
+      .forEach((b) => b.classList.toggle('active', b === btn));
     renderAll();
   });
 
   els.idealTimeToggle.addEventListener('change', (e) => {
-    state.idealTimeOnly = e.target.checked;
-    renderAll();
-  });
-
-  els.directOnlyToggle.addEventListener('change', (e) => {
-    state.directOnly = e.target.checked;
+    state.idealOnly = e.target.checked;
     renderAll();
   });
 
@@ -2221,53 +2005,168 @@ function bindEvents() {
   });
 
   els.sortSelect.addEventListener('change', (e) => {
-    state.sort = e.target.value;
+    state.sortBy = e.target.value;
     renderAll();
   });
 
+  document.querySelector('main').addEventListener('click', (e) => {
+    const partnerBtn = e.target.closest('[data-compare-partner]');
+    if (partnerBtn) {
+      handleComparePartnerClick(partnerBtn.dataset.comparePartner, false);
+      return;
+    }
+
+    const pickBtn = e.target.closest('[data-pick-leg]');
+    if (pickBtn) {
+      const key = pickBtn.dataset.pickLeg;
+      const dir = pickBtn.dataset.pickDir;
+      if (dir === 'outbound') {
+        state.selectedOutboundKey = state.selectedOutboundKey === key ? null : key;
+        if (state.selectedOutboundKey) {
+          state.oneWayDirection = 'return';
+          els.oneWayDirectionFilters
+            .querySelectorAll('[data-direction]')
+            .forEach((b) => b.classList.toggle('active', b.dataset.direction === 'return'));
+        }
+      } else {
+        state.selectedReturnKey = state.selectedReturnKey === key ? null : key;
+      }
+      renderAll();
+      return;
+    }
+
+    const clearSlotBtn = e.target.closest('[data-clear-slot]');
+    if (clearSlotBtn) {
+      if (clearSlotBtn.dataset.clearSlot === 'outbound') {
+        state.selectedOutboundKey = null;
+        state.oneWayDirection = 'outbound';
+      } else {
+        state.selectedReturnKey = null;
+        state.oneWayDirection = 'return';
+      }
+      els.oneWayDirectionFilters
+        .querySelectorAll('[data-direction]')
+        .forEach((b) => b.classList.toggle('active', b.dataset.direction === state.oneWayDirection));
+      renderAll();
+      return;
+    }
+
+    if (e.target.closest('#resetFiltersBtn')) {
+      state.weekendId = 'ALL';
+      state.comboKind = 'all';
+      state.maxPriceVnd = 0;
+      state.airport = 'ALL';
+      state.idealOnly = false;
+      state.airline = 'ALL';
+      els.idealTimeToggle.checked = false;
+      els.comboKindFilters
+        .querySelectorAll('[data-kind]')
+        .forEach((b) => b.classList.toggle('active', b.dataset.kind === 'all'));
+      els.maxPriceFilters
+        .querySelectorAll('[data-max-price]')
+        .forEach((b) => b.classList.toggle('active', b.dataset.maxPrice === '0'));
+      els.airportFilters
+        .querySelectorAll('[data-airport]')
+        .forEach((b) => b.classList.toggle('active', b.dataset.airport === 'ALL'));
+      renderAll();
+    }
+  });
+
+  document.addEventListener('click', (e) => {
+    const closer = e.target.closest('[data-close-modal]');
+    if (!closer) return;
+    const modal = document.getElementById(closer.dataset.closeModal);
+    closeModal(modal);
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      closeModal(els.confirmQuotaModal);
+      closeModal(els.partnerModal);
+    }
+  });
+
+  els.confirmProceedBtn.addEventListener('click', () => {
+    if (typeof state.pendingConfirmAction === 'function') {
+      const fn = state.pendingConfirmAction;
+      state.pendingConfirmAction = null;
+      fn();
+    }
+  });
+
+  els.appToast.addEventListener('click', () => {
+    els.appToast.classList.add('hidden');
+  });
+
+  const syncOnlineBadge = () => {
+    els.offlineBadge.classList.toggle('hidden', navigator.onLine);
+  };
   window.addEventListener('online', () => {
-    els.offlineBadge.classList.add('hidden');
-    updateSyncButtonUi();
+    syncOnlineBadge();
+    refreshServerStatus(state.selectedMonth, false);
   });
-  window.addEventListener('offline', () => {
-    els.offlineBadge.classList.remove('hidden');
-    updateSyncButtonUi();
-  });
-  if (!navigator.onLine) {
-    els.offlineBadge.classList.remove('hidden');
-  }
+  window.addEventListener('offline', syncOnlineBadge);
+  syncOnlineBadge();
 
   window.addEventListener('beforeinstallprompt', (e) => {
     e.preventDefault();
-    state.deferredPrompt = e;
+    state.deferredInstallPrompt = e;
     els.installBtn.classList.remove('hidden');
   });
-
   els.installBtn.addEventListener('click', async () => {
-    if (!state.deferredPrompt) return;
-    state.deferredPrompt.prompt();
-    await state.deferredPrompt.userChoice;
-    state.deferredPrompt = null;
+    if (!state.deferredInstallPrompt) return;
+    state.deferredInstallPrompt.prompt();
+    await state.deferredInstallPrompt.userChoice;
+    state.deferredInstallPrompt = null;
     els.installBtn.classList.add('hidden');
   });
 }
 
-async function registerServiceWorker() {
-  if (!('serviceWorker' in navigator)) return;
+// ============================================================
+// Init
+// ============================================================
+
+async function init() {
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  }
+
+  state.selectableMonths = buildSelectableMonths();
+  bindEvents();
+
+  await loadInitialIndexAndPartners(false);
+
+  let savedMonth = null;
   try {
-    state.swRegistration = await navigator.serviceWorker.register('./sw.js');
-  } catch (err) {
-    console.warn('Service Worker registration failed:', err);
+    savedMonth = localStorage.getItem(STORAGE_KEYS.selectedMonth);
+  } catch {
+    savedMonth = null;
+  }
+
+  const cachedKeys = Object.keys(state.index.months || {}).sort();
+  const initialMonth =
+    (isValidMonthKey(savedMonth) && state.selectableMonths.includes(savedMonth) && savedMonth) ||
+    (isValidMonthKey(state.index.defaultMonth) &&
+      state.selectableMonths.includes(state.index.defaultMonth) &&
+      state.index.defaultMonth) ||
+    (cachedKeys.find((k) => state.selectableMonths.includes(k)) || null) ||
+    state.selectableMonths[1] ||
+    state.selectableMonths[0];
+
+  state.selectedMonth = initialMonth;
+  await loadMonthData(initialMonth, false);
+  renderAll();
+
+  const serverInfo = await refreshServerStatus(initialMonth, false);
+  if (
+    !savedMonth &&
+    !state.bundle &&
+    serverInfo?.defaultMonth &&
+    state.selectableMonths.includes(serverInfo.defaultMonth) &&
+    serverInfo.defaultMonth !== state.selectedMonth
+  ) {
+    await selectMonth(serverInfo.defaultMonth);
   }
 }
 
-bindEvents();
-syncFilterControls();
-updateNotifyUi();
-updateSyncButtonUi();
-registerServiceWorker().finally(() => {
-  initWebPushState();
-});
-loadData().finally(() => {
-  initSyncState();
-});
+init();
